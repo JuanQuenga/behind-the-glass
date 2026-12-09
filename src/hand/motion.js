@@ -290,8 +290,8 @@ export class HandMotion {
         fCurl = touching ? 0.3 : 0.6;
         fSpread = 0.3;
         wx = wy = leaving ? 1.6 : 1.2;
-        // leaves the glass as briskly as it came to it (the same spring as the reach)
-        wdist = leaving ? approachRate : 1.3;
+        // leaves the glass a little more unhurried than it came to it
+        wdist = leaving ? 0.6 * approachRate : 1.3;
         if (this.send) {
           if (!Number.isFinite(this.#notice)) this.#notice = t + 0.04 + 0.3 * hes * (0.5 + this.rand());
           if (t >= this.#notice) this.#beginReach();
