@@ -24,7 +24,7 @@ Hand model: `generic-hand` left from WebXR Input Profiles (@webxr-input-profiles
 ## Credits
 
 - Concept, motion timing and look follow the "Move by Hand" / 曇りガラスの手 experiment by
-  nagasawa_item (https://x.com/nagasawa_item/status/2129172036773900725),
-  (https://glass-hand.item-demo-466.pages.dev/experiments/glass-hand/). This is an independent
-  reimplementation; code, copy and layouts here are new.
+  nagasawa_item ([demo](https://glass-hand.item-demo-466.pages.dev/experiments/glass-hand/),
+  [video](https://x.com/nagasawa_item/status/2129172036773900725)). This is an independent
+  reimplementation; the code, copy and layouts here are new.
 - Hand model: WebXR Input Profiles `generic-hand` (MIT).
