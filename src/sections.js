@@ -1,59 +1,111 @@
+import { EVENT } from './event.js';
+
 // Six typographic spreads printed on the glass; they repeat forever in both directions.
 
-const COPY = [
+// The panes, in order; they loop forever in both directions. `layout` picks one of the six
+// typographic spreads below; `links` are the only things on the glass you can click;
+// `jp` is a small vertical label at the pane's right edge.
+const E = EVENT;
+const ITEMS = [
   {
-    title: '(FIRST LIGHT)',
-    pair: ['FROSTED', 'MORNING'],
-    label: 'NO. 01 — EAST WING',
-    red: 'OPEN NOW',
-    black: 'NOTICE',
-    body: 'The cleaner comes on Tuesdays. Until then the glass keeps everything: a cup ring, a sleeve, the shape of whoever leaned here last.',
-    note: 'Please do not knock. Someone is always on the other side.',
+    layout: 1,
+    jp: 'ハッカソン',
+    title: `(${E.season.toUpperCase()})`,
+    pair: E.name.toUpperCase().split(' '),
+    label: `${E.club.toUpperCase()} AT ${E.school.toUpperCase()}`,
+    red: 'FREE',
+    black: 'HACKATHON',
+    body: `A free, one-day hackathon at ${E.school}. Come with an idea, a friend, or nothing at all. By five o’clock you’ll have built something a person can try.`,
+    note: '',
+    links: [{ text: 'Get on the interest list', href: E.interestUrl }],
   },
   {
-    title: '(CORRIDOR)',
-    pair: ['SLOW', 'HANDS'],
-    label: 'INDEX, VOL. 2',
-    red: 'LAST CALL',
-    black: 'PRINT',
-    body: 'We moved the shelves twice before the light felt right. Now the afternoon lands on the floor in long, careful strips.',
-    note: 'Doors close at six. The lamps stay on a little longer.',
+    layout: 0,
+    jp: '一日だけ',
+    title: '(ONE DAY)',
+    pair: ['9:30', 'TO 5:00'],
+    label: '01 — WHEN & WHERE',
+    red: 'DAYTIME ONLY',
+    black: 'DEARBORN, MI',
+    body: `${E.date} (${E.dateStatus}), ${E.hours} on campus. No all-nighter: you’re home for dinner.`,
+    note: 'The room is still being confirmed. It goes up here the moment it’s in writing.',
+    links: [],
   },
   {
-    title: '(HOLD)',
-    pair: ['CLOSE', 'ENOUGH'],
-    label: 'ROOM 11',
-    red: 'IN PROGRESS',
-    black: 'SKETCH',
-    body: 'A pane between two rooms is a polite kind of wall. It lets the shapes through and keeps the faces to itself.',
-    note: 'Leave the window ajar if the radiator ticks.',
+    layout: 4,
+    jp: 'だれでも',
+    title: '(WHO)',
+    pair: [`${E.seats}`, 'SEATS'],
+    label: '02 — WHO CAN COME',
+    red: 'BEGINNERS WELCOME',
+    black: 'ANY MAJOR',
+    body: `${E.eligibility}, any major. You don’t need to know how to code: come alone and we’ll help you find a team at kickoff, or stay solo. A slide or paper prototype counts as finished.`,
+    note: '',
+    links: [],
   },
   {
-    title: '(WEST SIDE)',
-    pair: ['GREY', 'WATER'],
-    label: 'THURSDAYS',
-    red: 'ONE DAY ONLY',
-    black: 'LEDGER',
-    body: 'The fog came in off the harbour before lunch and stayed. Everyone spoke a little more quietly, as if it were listening.',
-    note: 'Coats on the left hooks, umbrellas by the stairs. Mind the step at the landing, it is lower than it looks.',
+    layout: 1,
+    jp: 'テーマ',
+    title: '(THE BRIEF)',
+    pair: ['MAKE A DAY AT', 'HFC EASIER'],
+    label: '03 — THEME',
+    red: 'OPEN IDEAS OK',
+    black: 'THEME',
+    body: 'Pick something that slows you down on campus and build one thing that helps. Open ideas are welcome too.',
+    note: '',
+    links: [],
   },
   {
-    title: '(PASSAGE)',
-    pair: ['NIGHT', 'FERRY'],
-    label: 'GATE B',
-    red: 'FEW LEFT',
-    black: 'EDITION 3',
-    body: 'Nobody slept on the crossing. We counted the lights along the far shore and lost count somewhere past forty.',
-    note: 'Boarding from the lower deck only.',
+    layout: 3,
+    jp: '当日の流れ',
+    title: '(THE DAY)',
+    pair: ['SEVEN HOURS'],
+    label: '04 — SCHEDULE',
+    red: 'DRAFT',
+    black: 'RUN OF SHOW',
+    body: '9:30  Doors and check-in\n10:00  Opening\n10:15  Team matching\n10:30  Starter workshop, then build\n12:15  Lunch\n2:15  Swap and test\n3:00  Submissions close\n3:15  Demos\n4:15  Awards',
+    note: 'Lunch is the halfway mark: each team posts a screenshot and one sentence on what it’s building.',
+    links: [],
   },
   {
-    title: '(INTERVAL)',
-    pair: ['WARM', 'STATIC'],
-    label: 'ON THE SILL',
-    red: 'NO CHARGE',
-    black: 'STUDIO',
-    body: 'Three pears, a folded map, a key that fits nothing in the house. At five the sun reaches the pears and stops.',
-    note: 'Someone downstairs is tuning a cello, slowly.',
+    layout: 5,
+    jp: 'ルール',
+    title: '(USE AI)',
+    pair: ['AI', 'WELCOME'],
+    label: '05 — RULES',
+    red: 'JUST SAY HOW',
+    black: 'RULES',
+    body: 'AI tools are allowed all day. When you submit, add a short note: which tools you used, what they made, and one thing your team changed or tested yourselves.',
+    note: '',
+    links: [],
+  },
+  {
+    layout: 0,
+    jp: '審査',
+    title: '(SHOW IT)',
+    pair: ['DEMO', 'TABLES'],
+    label: '06 — JUDGING',
+    red: 'WRITTEN FEEDBACK',
+    black: '100 POINTS',
+    body: 'Science-fair style: every team gets a numbered table, two minutes to demo, two for questions, and two judges. Every team gets written feedback.',
+    note: '35  One useful task works end to end\n25  A clear user, easy to follow\n25  You can explain a decision you made\n15  A test you ran, and one limitation',
+    links: [],
+  },
+  {
+    layout: 5,
+    jp: '参加する',
+    title: '(GET IN)',
+    pair: ['SAVE A', 'SEAT'],
+    label: '07 — INTEREST LIST',
+    red: `${E.seats} SEATS`,
+    black: 'SIGN UP',
+    body: 'Registration opens once the college confirms the room. Join the interest list and you’ll hear first, along with the starter kit and the final schedule.',
+    note: '',
+    links: [
+      { text: 'Join the interest list', href: E.interestUrl },
+      { text: 'programmingclub.dev', href: E.clubUrl },
+      { text: `@${E.instagram} on Instagram`, href: `https://www.instagram.com/${E.instagram}/` },
+    ],
   },
 ];
 
@@ -67,6 +119,7 @@ const WIDE = [
     { kind: 'big', say: 'pair', x: 0.026, y: 0.5, align: 'right' },
     { kind: 'tag', ink: 'black', x: 0.69, y: 0.69 },
     { kind: 'body', say: 'note', x: 0.69, y: 0.745, w: 0.28 },
+    { kind: 'links', x: 0.02, y: 0.86 },
   ],
   [
     { kind: 'label', x: 0.02, y: 0.15 },
@@ -75,6 +128,7 @@ const WIDE = [
     { kind: 'body', say: 'body', x: 0.63, y: 0.32, w: 0.3 },
     { kind: 'tag', ink: 'red', x: 0.63, y: 0.49 },
     { kind: 'big', say: 'title', x: 0.026, y: 0.63, align: 'right' },
+    { kind: 'links', x: 0.02, y: 0.86 },
   ],
   [
     { kind: 'label', x: 0.026, y: 0.12, align: 'right' },
@@ -82,6 +136,7 @@ const WIDE = [
     { kind: 'big', say: 'title', x: 0.016, y: 0.31, size: 2.1 },
     { kind: 'tag', ink: 'black', x: 0.02, y: 0.69 },
     { kind: 'body', say: 'body', x: 0.02, y: 0.745, w: 0.3 },
+    { kind: 'links', x: 0.026, y: 0.82, align: 'right' },
   ],
   [
     { kind: 'body', say: 'body', x: 0.02, y: 0.16, w: 0.26 },
@@ -90,6 +145,7 @@ const WIDE = [
     { kind: 'tag', ink: 'black', x: 0.02, y: 0.62 },
     { kind: 'tag', ink: 'red', x: 0.02, y: 0.665 },
     { kind: 'big', say: 'line', x: 0.026, y: 0.66, align: 'right', size: 1.35 },
+    { kind: 'links', x: 0.02, y: 0.76 },
   ],
   [
     { kind: 'tag', ink: 'red', x: 0.02, y: 0.12 },
@@ -97,6 +153,7 @@ const WIDE = [
     { kind: 'label', x: 0.02, y: 0.56 },
     { kind: 'big', say: 'title', x: 0.016, y: 0.61 },
     { kind: 'body', say: 'body', x: 0.026, y: 0.8, w: 0.3, align: 'right' },
+    { kind: 'links', x: 0.02, y: 0.84 },
   ],
   [
     { kind: 'label', x: 0.5, y: 0.2 },
@@ -105,6 +162,7 @@ const WIDE = [
     { kind: 'big', say: 'title', x: 0.016, y: 0.57 },
     { kind: 'big', say: 'pair', x: 0.026, y: 0.57, align: 'right' },
     { kind: 'tag', ink: 'red', x: 0.02, y: 0.79 },
+    { kind: 'links', x: 0.5, y: 0.465 },
   ],
 ];
 
@@ -117,6 +175,7 @@ const TALL = [
     { kind: 'big', say: 'pair', x: 0.04, y: 0.5, align: 'right' },
     { kind: 'tag', ink: 'black', x: 0.04, y: 0.64 },
     { kind: 'body', say: 'note', x: 0.04, y: 0.74, w: 0.6, align: 'right' },
+    { kind: 'links', x: 0.04, y: 0.86 },
   ],
   [
     { kind: 'label', x: 0.04, y: 0.1 },
@@ -125,6 +184,7 @@ const TALL = [
     { kind: 'body', say: 'body', x: 0.04, y: 0.37, w: 0.6, align: 'right' },
     { kind: 'tag', ink: 'red', x: 0.04, y: 0.52, align: 'right' },
     { kind: 'big', say: 'title', x: 0.04, y: 0.7, align: 'right' },
+    { kind: 'links', x: 0.04, y: 0.86 },
   ],
   [
     { kind: 'label', x: 0.04, y: 0.1, align: 'right' },
@@ -132,6 +192,7 @@ const TALL = [
     { kind: 'big', say: 'title', x: 0.04, y: 0.36, size: 1.3 },
     { kind: 'tag', ink: 'black', x: 0.04, y: 0.66 },
     { kind: 'body', say: 'body', x: 0.04, y: 0.7, w: 0.66 },
+    { kind: 'links', x: 0.04, y: 0.88 },
   ],
   [
     { kind: 'body', say: 'body', x: 0.04, y: 0.1, w: 0.56 },
@@ -140,6 +201,7 @@ const TALL = [
     { kind: 'tag', ink: 'black', x: 0.04, y: 0.6 },
     { kind: 'tag', ink: 'red', x: 0.04, y: 0.645 },
     { kind: 'big', say: 'line', x: 0.04, y: 0.75, align: 'right', size: 1.2 },
+    { kind: 'links', x: 0.04, y: 0.88 },
   ],
   [
     { kind: 'tag', ink: 'red', x: 0.04, y: 0.1 },
@@ -147,6 +209,7 @@ const TALL = [
     { kind: 'label', x: 0.04, y: 0.5 },
     { kind: 'big', say: 'title', x: 0.04, y: 0.54 },
     { kind: 'body', say: 'body', x: 0.04, y: 0.76, w: 0.6, align: 'right' },
+    { kind: 'links', x: 0.04, y: 0.32 },
   ],
   [
     { kind: 'label', x: 0.04, y: 0.12 },
@@ -155,6 +218,7 @@ const TALL = [
     { kind: 'big', say: 'title', x: 0.04, y: 0.5 },
     { kind: 'big', say: 'pair', x: 0.04, y: 0.62, align: 'right' },
     { kind: 'tag', ink: 'red', x: 0.04, y: 0.82 },
+    { kind: 'links', x: 0.04, y: 0.88 },
   ],
 ];
 
@@ -175,14 +239,18 @@ function words(item, copy) {
   return [];
 }
 
-/** Fill `el` with section `n` (any integer). */
+export const PANE_COUNT = ITEMS.length;
+
+/** Fill `el` with pane `n` (any integer). */
 export function printSection(el, n, tall) {
   el.replaceChildren();
+  const copy = ITEMS[mod(n, ITEMS.length)];
   el.dataset.section = String(n);
-  el.dataset.layout = String(mod(n, LAYOUT_COUNT));
-  const copy = COPY[mod(n, COPY.length)];
-  const layout = (tall ? TALL : WIDE)[mod(n, LAYOUT_COUNT)];
+  el.dataset.layout = String(copy.layout);
+  const layout = (tall ? TALL : WIDE)[copy.layout];
   for (const item of layout) {
+    const text = item.kind === 'links' ? null : words(item, copy);
+    if (item.kind === 'links' ? !copy.links.length : !text[0]) continue;
     const ink = document.createElement('div');
     ink.className = `ink ink--${item.kind}${item.kind === 'tag' ? ` ink--${item.ink}` : ''}`;
     ink.style.top = `${(item.y * 100).toFixed(2)}%`;
@@ -190,8 +258,16 @@ export function printSection(el, n, tall) {
       ink.style.right = `${(item.x * 100).toFixed(2)}%`;
       ink.style.textAlign = 'right';
     } else ink.style.left = `${(item.x * 100).toFixed(2)}%`;
-    const text = words(item, copy);
-    if (item.kind === 'big') {
+    if (item.kind === 'links') {
+      for (const l of copy.links) {
+        const a = document.createElement('a');
+        a.href = l.href;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = l.text;
+        ink.append(a);
+      }
+    } else if (item.kind === 'big') {
       if (item.size) ink.style.setProperty('--big', String(item.size));
       for (const line of text) {
         const span = document.createElement('span');
@@ -203,5 +279,12 @@ export function printSection(el, n, tall) {
       ink.textContent = text[0];
     }
     el.append(ink);
+  }
+  if (copy.jp) {
+    const jp = document.createElement('div');
+    jp.className = 'ink ink--jp';
+    jp.lang = 'ja';
+    jp.textContent = copy.jp;
+    el.append(jp);
   }
 }

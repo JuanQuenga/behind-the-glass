@@ -6,6 +6,7 @@ import { HandRig } from './hand/rig.js';
 import { DEFAULTS, HandMotion } from './hand/motion.js';
 import { GlassView } from './render/glass-view.js';
 import { printSection } from './sections.js';
+import { EVENT } from './event.js';
 import { KEY_STEPS, SWIPE_PX, WheelGestures } from './input.js';
 
 const HAND_URL = `${import.meta.env.BASE_URL}hand-left.glb`;
@@ -31,10 +32,17 @@ const loaderBar = loader.querySelector('i');
 const statusEl = root.querySelector('[data-status]');
 const errorEl = root.querySelector('[data-error]');
 
+// the working name lives in event.js: fill it into the chrome
+document.title = `${EVENT.name} — ${EVENT.kicker.replace('HFC HACKATHON', 'HFC Hackathon')}`;
+root.querySelector('[data-bar-name]').textContent = EVENT.name.toLowerCase();
+root.querySelector('[data-bar-kicker]').textContent = EVENT.kicker;
+root.querySelector('[data-bar-season]').textContent = EVENT.season.toLowerCase();
+root.querySelector('.loader-mark').textContent = EVENT.name.toLowerCase();
+
 const params = new URLSearchParams(location.search);
 const debug = params.has('debug');
 const showGui = (on) => (guiBox.hidden = !on);
-showGui(params.get('gui') !== '0' && params.get('gui') !== 'hidden');
+showGui(params.get('gui') === '1'); // controls are for tuning: ?gui=1 (or press h)
 
 function fail(message) {
   errorEl.textContent = message;
@@ -135,6 +143,9 @@ function placePanes() {
       p.tall = tall;
     }
     p.el.style.transform = `translate3d(0, ${((n - pos) * innerHeight).toFixed(3)}px, 0)`;
+    const current = n === Math.round(pos);
+    if (p.el.inert === current) p.el.inert = !current;
+    p.el.setAttribute('aria-hidden', String(!current));
   }
 }
 
@@ -174,12 +185,11 @@ addEventListener(
 );
 
 const touches = new Map();
-canvas.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'mouse') return;
+root.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' || e.target.closest?.('[data-gui]')) return;
   touches.set(e.pointerId, { y: e.clientY, done: false });
-  canvas.setPointerCapture?.(e.pointerId);
 });
-canvas.addEventListener('pointermove', (e) => {
+root.addEventListener('pointermove', (e) => {
   const t = touches.get(e.pointerId);
   if (!t || t.done) return;
   const dy = t.y - e.clientY;
@@ -189,8 +199,8 @@ canvas.addEventListener('pointermove', (e) => {
   }
 });
 const endTouch = (e) => touches.delete(e.pointerId);
-canvas.addEventListener('pointerup', endTouch);
-canvas.addEventListener('pointercancel', endTouch);
+root.addEventListener('pointerup', endTouch);
+root.addEventListener('pointercancel', endTouch);
 
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -200,7 +210,7 @@ addEventListener('keydown', (e) => {
     showGui(guiBox.hidden);
     return;
   }
-  if (e.key in KEY_STEPS && !t?.closest?.('[data-gui]') && t?.tagName !== 'BUTTON') {
+  if (e.key in KEY_STEPS && !t?.closest?.('[data-gui]') && t?.tagName !== 'BUTTON' && !(e.key === ' ' && t?.tagName === 'A')) {
     e.preventDefault();
     if (!e.repeat) ask(KEY_STEPS[e.key] * (e.key === ' ' && e.shiftKey ? -1 : 1));
   }
