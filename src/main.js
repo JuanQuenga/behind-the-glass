@@ -19,6 +19,7 @@ const PHASE_TEXT = {
   hold: 'The hand holds the glass still.',
   lift: 'The hand lifts off the glass.',
   retreat: 'The hand sinks back into the fog.',
+  greet: 'A hand behind the glass waves hello.',
 };
 
 const root = document.querySelector('[data-app]');
@@ -250,7 +251,7 @@ async function load() {
     return;
   }
   loaderBar.style.transform = 'scaleX(0.7)';
-  await new Promise((r) => requestAnimationFrame(r));
+  await nextFrame();
 
   let mesh, rig;
   try {
@@ -261,18 +262,29 @@ async function load() {
     fail('The hand model could not be read.');
     return;
   }
-  motion = new HandMotion(rig, {}, seed);
+  // first visit: the hand comes up out of the fog and waves (not with reduced motion, or ?wave=0)
+  const greet = !reducedMotion && params.get('wave') !== '0';
+  motion = new HandMotion(rig, {}, seed, { greet });
   applyMotionSettings();
   view = new GlassView(renderer, rig, mesh, { msaa: params.get('msaa') === '0' ? 0 : 4 });
   resize();
-  motion.step(1 / 60);
-  draw(0);
+  loaderBar.style.transform = 'scaleX(0.85)';
+  // draw once while still hidden: shaders compile here, not on the first visible frame
+  draw();
+  await nextFrame();
+  draw();
+  await nextFrame();
   loaderBar.style.transform = 'scaleX(1)';
+  await wait(260);
+  // the clock starts now, so the greeting begins as the glass fades in
+  prev = performance.now();
   ready = true;
   root.dataset.ready = 'true';
-  setTimeout(() => loader.classList.add('is-done'), 250);
+  loader.classList.add('is-done');
   announce();
 }
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- loop
 let lastPhase = null;

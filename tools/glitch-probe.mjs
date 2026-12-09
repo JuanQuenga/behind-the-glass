@@ -15,7 +15,7 @@ for (let i = 0; i < mesh.normal.length; i += 3) if (Math.hypot(mesh.normal[i], m
 console.log('vertices', mesh.position.length / 3, 'zero-length normals', zero);
 
 const rig = new HandRig(mesh);
-const m = new HandMotion(rig, {}, seed);
+const m = new HandMotion(rig, {}, seed, { greet: process.env.GREET === '1' });
 m.setView(48, 30);
 const dt = 1 / 120;
 const prev = rig.world.map((w) => [w.elements[12], w.elements[13], w.elements[14]]);

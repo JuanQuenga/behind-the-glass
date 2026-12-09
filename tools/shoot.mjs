@@ -18,7 +18,7 @@ const page = await browser.newPage({ viewport, deviceScaleFactor: 1 });
 const logs = [];
 page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
 page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
-const query = `gui=0&seed=7${what === 'stain' ? '&mode=stain' : ''}`;
+const query = `gui=0&wave=0&seed=7${what === 'stain' ? '&mode=stain' : ''}`;
 await page.goto(url + (url.includes('?') ? '&' : '?') + query);
 await page.waitForFunction(() => window.__moveByHand?.ready, null, { timeout: 60000 }).catch(() => {});
 if (!(await page.evaluate(() => !!window.__moveByHand?.ready))) {

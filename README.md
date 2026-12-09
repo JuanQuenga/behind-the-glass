@@ -10,7 +10,8 @@ npm run build             # static site in dist/
 ```
 
 URL flags: `?gui=0` hide controls (`h` toggles) · `?mode=stain` fingerprints and smears ·
-`?seed=N` repeatable motion · `?probe` on-screen glitch counter · `?msaa=0` no multisampling.
+`?seed=N` repeatable motion · `?wave=0` skip the hello wave on load · `?probe` on-screen glitch
+counter · `?msaa=0` no multisampling.
 
 Input: wheel / trackpad gesture, swipe (36px), arrows, Page Up/Down, Space (Shift+Space back).
 One input = one pane; one more is queued while moving, extra ones are dropped.

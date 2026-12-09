@@ -1,4 +1,5 @@
 // The hand's behaviour: a small state machine driving critically damped springs.
+//   greet (first load: emerges from the fog and waves) -> retreat -> lurk
 //   lurk -> reach -> (hesitate) -> touch -> push -> hold -> (lift -> reach ... | retreat -> lurk)
 // plus idle "peeks" when nothing is asked of it. The page (scroll, in cm of glass) moves only
 // while the hand's pads grip the glass during a push.
@@ -26,6 +27,9 @@ const STEP = 1 / 120;
 const PITCH_PRESSED = 0.06;
 const LAND_ORDER = [0.95, 0.35, 0, 0.55, 0.8]; // middle finger first, thumb last
 const HISTORY = 240;
+const WAVE_HZ = 2.3;
+const WAVE_ANGLE = 0.24; // rad each way
+const WAVE_PIVOT = 6; // cm below the palm: the hand turns at the wrist, the forearm stays put
 
 /** critically damped spring toward `target` with rate `w` (1/s) */
 function spring(s, target, w, dt) {
@@ -114,8 +118,10 @@ export class HandMotion {
   #told = [];
   #landOrder = LAND_ORDER.slice();
   #profile = new StrokeProfile();
+  #wave = { on: 0, amt: S(0), phase: 0, until: 0 };
 
-  constructor(rig, settings = {}, seed = 1) {
+  /** `greet`: start deep in the fog, come up to the glass and wave, then settle back. */
+  constructor(rig, settings = {}, seed = 1, { greet = false } = {}) {
     this.rig = rig;
     this.settings = { ...DEFAULTS, ...settings };
     this.rand = rng(seed);
@@ -134,11 +140,21 @@ export class HandMotion {
     this.pitch = S(0.12);
     this.roll = S(0.2);
     this.yaw = S(0);
+    this.thumb = S(0);
     this.curl = [1, 1, 1, 1, 1].map(S);
     this.spread = [0.3, 0.3, 0.3, 0.3, 0.3].map(S);
     this.arch = [0, 0, 0, 0, 0].map(S);
     this.seek = [0, 0, 0, 0, 0].map(S);
     this.#nextPeek = this.#peekDelay();
+    if (greet) {
+      this.phase = 'greet';
+      this.dist.x = 24; // starts lost in the fog
+      this.#wait = 0.2;
+    } else {
+      // settle the idle distance before the first frame (no jump back on load)
+      this.#solve(0);
+      this.dist.x = this.#clear(this.settings.lurk * (0.95 - 0.25 * this.settings.presence));
+    }
     this.#solve(0);
   }
 
@@ -250,7 +266,7 @@ export class HandMotion {
     // targets for this tick
     let tx = this.x.x, ty = this.y.x, tdist = st.lurk;
     let tpitch = 0.1, tyaw = 0, troll = 0.2;
-    let fCurl = 1, fSpread = 0.3, fArch = 0, fReach = 0;
+    let fCurl = 1, fSpread = 0.3, fArch = 0, fReach = 0, tthumb = 0;
     let wx = 4, wy = 4, wdist = 3;
     let pushing = false;
     const yBefore = this.y.x;
@@ -285,6 +301,40 @@ export class HandMotion {
           this.#peekTouch = this.rand() < 0.35 + 0.45 * p;
           this.#aim = { x: home.x + (this.rand() - 0.5) * 0.25 * this.view.w, y: home.y + (this.rand() - 0.4) * 0.2 * this.view.h };
           this.#wait = t + 1.2 + 1.6 * this.rand();
+        }
+        break;
+      }
+      case 'greet': {
+        // drift up from the fog, open hand facing the glass, a little right of centre
+        const w = this.#wave;
+        tx = home.x + 0.07 * this.view.w;
+        ty = home.y + 0.05 * this.view.h;
+        // palm ~3 cm off, fingertips tipped toward the glass so the open fingers read through the
+        // frost; thumb opened out beside the palm instead of poking forward
+        tdist = t < this.#wait ? 24 : Math.max(3.2, this.#clear(0.5));
+        tpitch = 0.17;
+        tthumb = -0.55;
+        troll = 0.1;
+        fCurl = 0.12;
+        fSpread = 1.15;
+        wx = wy = 1.6;
+        wdist = 2.7;
+        if (this.send) {
+          w.on = 0;
+          this.#beginReach();
+          break;
+        }
+        // start waving once it is close enough to read, ~4.5 swings, then sink back
+        if (!w.until && t > this.#wait && Math.abs(this.dist.x - tdist) < 2) {
+          w.on = 1;
+          w.phase = 0;
+          w.until = t + 4.5 / WAVE_HZ;
+        }
+        if (w.until && t >= w.until) w.on = 0;
+        if ((w.until && t >= w.until + 0.45) || inPhase > 9) {
+          w.on = 0;
+          this.#go('retreat');
+          this.#nextPeek = this.#peekDelay();
         }
         break;
       }
@@ -432,10 +482,14 @@ export class HandMotion {
       spring(this.seek[f], told.reach, rate * 1.3, dt);
     }
 
+    const wv = this.#wave;
+    spring(wv.amt, wv.on, wv.on ? 7 : 4.5, dt);
+    if (wv.amt.x > 1e-3) wv.phase += 2 * Math.PI * WAVE_HZ * dt;
     spring(this.x, tx, wx, dt);
     if (!pushing) spring(this.y, ty, wy, dt);
     spring(this.dist, tdist, wdist, dt);
     spring(this.pitch, tpitch, 3.2, dt);
+    spring(this.thumb, tthumb, 3, dt);
     spring(this.roll, troll, 2.2, dt);
     spring(this.yaw, tyaw, 2.2, dt);
 
@@ -544,6 +598,20 @@ export class HandMotion {
       p.arch[f] = this.arch[f].x;
       p.reach[f] = Math.min(1, Math.max(0, this.seek[f].x));
     }
+    p.armRoll = undefined;
+    // the wave: rolls about a pivot below the palm, fingers trailing a little behind the swing
+    const wv = this.#wave;
+    const amt = Math.max(0, wv.amt.x);
+    if (amt > 1e-4) {
+      const a = amt * WAVE_ANGLE * Math.sin(wv.phase);
+      const L = WAVE_PIVOT * st.scale;
+      p.armRoll = p.roll;
+      p.roll += a;
+      p.x -= L * Math.sin(a);
+      p.y += L * (Math.cos(a) - 1);
+      for (let f = 1; f < 5; f++) p.curl[f] += amt * 0.12 * Math.sin(wv.phase - 0.7 - 0.25 * f);
+    }
+    p.thumb = this.thumb.x;
     p.cup = Math.max(0, Math.min(1, this.dist.x / 3));
     p.allow = 0.08 + 0.55 * st.press;
     this.rig.solve(p);

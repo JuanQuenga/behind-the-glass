@@ -36,6 +36,7 @@ export function restPose() {
     arch: [0, 0, 0, 0, 0],
     reach: [0, 0, 0, 0, 0],
     cup: 0,
+    thumb: 0, // thumb sweep toward (+) / away from (-) the glass
     allow: 0.2,
   };
 }
@@ -317,7 +318,7 @@ export class HandRig {
     const contact = this.contact;
     for (let f = 0; f < 5; f++) {
       const thumb = f === 0;
-      const want = thumb ? 0 : pose.curl[f];
+      const want = thumb ? pose.thumb ?? 0 : pose.curl[f];
       // the free parameter (finger curl, or the thumb's sweep toward the glass) only searched
       // near where it is: penetration isn't monotonic over the whole range (a finger curled far
       // enough turns its pad away again), and a global search flips between solutions
@@ -381,7 +382,8 @@ export class HandRig {
 
     // forearm: leaves the wrist going down and back into the room
     const wrist = this.#v.setFromMatrixPosition(this.world[0]).clone();
-    const rollOnly = new Quaternion().setFromAxisAngle(Z, pose.roll);
+    // the forearm follows the hand's roll, except when only the wrist turns (a wave)
+    const rollOnly = new Quaternion().setFromAxisAngle(Z, pose.armRoll ?? pose.roll);
     const along = new Vector3(0.24, -0.74, -0.6).normalize().applyQuaternion(rollOnly);
     const handDown = new Vector3(0, -1, 0).applyQuaternion(q);
     const b = this.bend;
