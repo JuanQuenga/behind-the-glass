@@ -1,0 +1,551 @@
+// The hand's behaviour: a small state machine driving critically damped springs.
+//   lurk -> reach -> (hesitate) -> touch -> push -> hold -> (lift -> reach ... | retreat -> lurk)
+// plus idle "peeks" when nothing is asked of it. The page (scroll, in cm of glass) moves only
+// while the hand's pads grip the glass during a push.
+import { gripping, pressedOn, restPose } from './rig.js';
+
+export const DEFAULTS = {
+  lurk: 7, // cm behind the glass when idle
+  press: 0.3, // cm pressed into the glass
+  scale: 1,
+  follow: 0.1, // s, lag of the hand following its aim
+  hesitate: 0.15,
+  fingerLag: 0.35,
+  tremor: 0.6,
+  leave: 1.6, // s before it lets go
+  splay: 0.7,
+  presence: 0.6, // idle visits
+  slip: 0.04, // fraction the skin slides over the glass instead of carrying it
+  arch: 0.45, // fingers arched so the tips land first
+  speed: 55, // cm/s
+  snap: 1, // how hard the stroke eases into the seam
+  stroke: 1.15, // longest single stroke, in screens
+};
+
+const STEP = 1 / 120;
+const PITCH_PRESSED = 0.06;
+const LAND_ORDER = [0.95, 0.35, 0, 0.55, 0.8]; // middle finger first, thumb last
+const HISTORY = 240;
+
+/** critically damped spring toward `target` with rate `w` (1/s) */
+function spring(s, target, w, dt) {
+  const y = s.x - target;
+  const a = Math.exp(-w * dt);
+  const c = s.v + w * y;
+  s.x = target + (y + c * dt) * a;
+  s.v = (s.v - w * c * dt) * a;
+}
+const S = (x) => ({ x, v: 0 });
+
+/** small deterministic RNG (so ?seed= reproduces a run) */
+export function rng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** a few incommensurate sines: slow drift or fast tremor, roughly in -1..1 */
+class Wobble {
+  constructor(rand, fmin, fmax, n = 3) {
+    this.f = Array.from({ length: n }, () => fmin + (fmax - fmin) * rand());
+    this.p = Array.from({ length: n }, () => rand() * Math.PI * 2);
+  }
+  at(t) {
+    let s = 0;
+    for (let i = 0; i < this.f.length; i++) s += Math.sin(this.p[i] + 2 * Math.PI * this.f[i] * t);
+    return (s / this.f.length) * 1.6;
+  }
+}
+
+/** easing of a stroke: the normalised integral of u^2 (1-u)^k — starts gently, lands softly */
+class StrokeProfile {
+  table = new Float64Array(257);
+  k = NaN;
+  at(u, snap) {
+    if (snap !== this.k) this.#build(snap);
+    if (u <= 0) return 0;
+    if (u >= 1) return 1;
+    const x = u * 256;
+    const i = Math.floor(x);
+    return this.table[i] + (this.table[i + 1] - this.table[i]) * (x - i);
+  }
+  #build(snap) {
+    this.k = snap;
+    const k = 2 / Math.max(0.2, snap);
+    const N = 4096;
+    const acc = new Float64Array(N + 1);
+    for (let i = 1; i <= N; i++) {
+      const u = (i - 0.5) / N;
+      acc[i] = acc[i - 1] + u * u * (1 - u) ** k;
+    }
+    for (let i = 0; i <= 256; i++) this.table[i] = acc[i * 16] / acc[N];
+    this.table[256] = 1;
+  }
+}
+
+export class HandMotion {
+  pose = restPose();
+  scroll = 0; // cm of glass moved (positive = further down the page)
+  intent = 0; // where the scroll is headed (always a whole number of panes)
+  phase = 'lurk';
+  t = 0;
+  moving = false;
+  view = { w: 60, h: 36 };
+  send = null; // the move in progress: { dir, left (strokes) }
+  pending = 0; // at most one queued input
+  counts = { taken: 0, queued: 0, dropped: 0, sections: 0, strokes: 0 };
+
+  #acc = 0;
+  #since = 0;
+  #wait = 0;
+  #aim = { x: 0, y: 0 };
+  #notice = Infinity;
+  #landed = -Infinity;
+  #nextPeek = 6;
+  #peekTouch = false;
+  #regrip = false;
+  #stroke = null;
+  #pushV = 0;
+  #told = [];
+  #landOrder = LAND_ORDER.slice();
+  #profile = new StrokeProfile();
+
+  constructor(rig, settings = {}, seed = 1) {
+    this.rig = rig;
+    this.settings = { ...DEFAULTS, ...settings };
+    this.rand = rng(seed);
+    const r = this.rand;
+    this.wob = {
+      x: new Wobble(r, 0.03, 0.09), y: new Wobble(r, 0.025, 0.08), dist: new Wobble(r, 0.12, 0.3),
+      roll: new Wobble(r, 0.04, 0.12), pitch: new Wobble(r, 0.05, 0.15), yaw: new Wobble(r, 0.05, 0.13),
+    };
+    this.fingerWob = [0, 1, 2, 3, 4].map(() => new Wobble(r, 0.06, 0.22));
+    // slow, small unsteadiness (a fast tremor reads as shaking, and aliases at low frame rates)
+    this.tremorWob = Array.from({ length: 10 }, () => new Wobble(r, 3.5, 6.5, 3));
+    const home = this.#home();
+    this.x = S(home.x);
+    this.y = S(home.y);
+    this.dist = S(this.settings.lurk);
+    this.pitch = S(0.12);
+    this.roll = S(0.2);
+    this.yaw = S(0);
+    this.curl = [1, 1, 1, 1, 1].map(S);
+    this.spread = [0.3, 0.3, 0.3, 0.3, 0.3].map(S);
+    this.arch = [0, 0, 0, 0, 0].map(S);
+    this.seek = [0, 0, 0, 0, 0].map(S);
+    this.#nextPeek = this.#peekDelay();
+    this.#solve(0);
+  }
+
+  /** The visible glass in cm. Keeps the scroll a whole number of panes when the pane size changes. */
+  setView(w, h) {
+    const old = this.view.h;
+    this.view.w = w;
+    this.view.h = h;
+    if (old > 0 && h > 0 && Math.abs(h - old) > 1e-9) {
+      const k = h / old;
+      this.scroll *= k;
+      this.intent *= k;
+    }
+  }
+
+  get section() {
+    return Math.round(this.scroll / this.view.h);
+  }
+  get busy() {
+    return this.send !== null;
+  }
+  get contact() {
+    return this.rig.contact;
+  }
+
+  /** One input: +1 next pane, -1 previous. Returns 'taken' | 'queued' | 'dropped'. */
+  request(dir) {
+    if (!dir || !Number.isFinite(dir)) return 'dropped';
+    dir = Math.sign(dir);
+    if (this.send) {
+      if (this.pending === 0) {
+        this.pending = dir;
+        this.counts.queued++;
+        return 'queued';
+      }
+      this.counts.dropped++;
+      return 'dropped';
+    }
+    this.#begin(dir);
+    this.counts.taken++;
+    return 'taken';
+  }
+
+  step(dt) {
+    this.#acc += Math.min(dt, 0.25);
+    while (this.#acc >= STEP) {
+      this.#acc -= STEP;
+      this.#tick(STEP);
+    }
+  }
+
+  #home() {
+    return { x: -0.05 * this.view.w, y: -0.06 * this.view.h };
+  }
+  #grip() {
+    return Math.max(0.05, 1 - this.settings.slip);
+  }
+  #travelLeft() {
+    return Math.abs(this.intent - this.scroll) / this.#grip();
+  }
+  #way() {
+    const d = Math.sign(this.intent - this.scroll);
+    return d === 0 ? (this.send ? this.send.dir : 1) : d;
+  }
+  /** where the next stroke starts and ends (hand y, cm) */
+  #plan(dir) {
+    const left = this.send ? this.send.left : 1;
+    const travel = this.#travelLeft() / Math.max(1, left);
+    const y0 = -1.5 * this.settings.scale - (dir * travel) / 2;
+    return { x0: this.#home().x + (dir > 0 ? 0.02 : -0.02) * this.view.w, y0, y1: y0 + dir * travel, travel };
+  }
+
+  #begin(dir) {
+    const h = this.view.h;
+    const at = Math.round(this.scroll / h);
+    this.intent = (at + dir) * h;
+    const longest = Math.max(0.2, this.settings.stroke) * h;
+    this.send = { dir, left: Math.max(1, Math.ceil(this.#travelLeft() / longest - 1e-9)) };
+    this.#regrip = this.phase === 'push' || this.phase === 'hold' || this.phase === 'lift';
+    if (this.phase === 'hold' || this.phase === 'push') this.#go('lift');
+    else if (this.phase !== 'lift') this.#notice = this.t + 0.04 + 0.3 * this.settings.hesitate * (0.5 + this.rand());
+  }
+
+  #peekDelay() {
+    const p = this.settings.presence;
+    return p <= 0.02 ? Infinity : this.t + (4 + 9 * this.rand()) / (0.35 + p);
+  }
+
+  #go(phase) {
+    this.phase = phase;
+    this.#since = this.t;
+  }
+
+  /** distance to aim for: `gap` clear of the glass, measured from the nearest skin */
+  #clear(gap) {
+    return gap + Math.max(0, this.dist.x - this.rig.contact.minDist);
+  }
+
+  #tick(dt) {
+    const st = this.settings;
+    this.t += dt;
+    const t = this.t;
+    const c = this.rig.contact;
+    const home = this.#home();
+    const hes = st.hesitate;
+    const followRate = 1 / Math.max(0.03, st.follow);
+    const inPhase = t - this.#since;
+
+    // targets for this tick
+    let tx = this.x.x, ty = this.y.x, tdist = st.lurk;
+    let tpitch = 0.1, tyaw = 0, troll = 0.2;
+    let fCurl = 1, fSpread = 0.3, fArch = 0, fReach = 0;
+    let wx = 4, wy = 4, wdist = 3;
+    let pushing = false;
+    const yBefore = this.y.x;
+
+    switch (this.phase) {
+      case 'lurk':
+      case 'retreat': {
+        const p = st.presence;
+        const leaving = this.phase === 'retreat';
+        tx = home.x + 2.2 * this.wob.x.at(t);
+        ty = home.y + 1.6 * this.wob.y.at(t);
+        // the nearest skin keeps about `lurk` cm off the glass (closer when it's more present)
+        tdist = this.#clear(st.lurk * (0.95 - 0.25 * p) + (leaving ? 0 : 1.2 * this.wob.dist.at(t)));
+        tpitch = leaving && c.minDist < 0.5 ? 0.34 : 0.14 + 0.05 * this.wob.pitch.at(t);
+        troll = 0.2 + 0.08 * this.wob.roll.at(t);
+        tyaw = 0.1 * this.wob.yaw.at(t);
+        fCurl = leaving && c.minDist < 0.5 ? 0.45 : 0.6;
+        fSpread = 0.3;
+        wx = wy = leaving ? 1.6 : 1.2;
+        wdist = leaving ? 4.2 / Math.max(0.3, st.leave) : 1.3;
+        if (this.send) {
+          if (!Number.isFinite(this.#notice)) this.#notice = t + 0.04 + 0.3 * hes * (0.5 + this.rand());
+          if (t >= this.#notice) this.#beginReach();
+        } else if (leaving) {
+          if (this.dist.x > tdist - 1) {
+            this.#go('lurk');
+            this.#nextPeek = this.#peekDelay();
+          }
+        } else if (t >= this.#nextPeek) {
+          // nothing asked: drift up to the glass for a look (sometimes a brief touch)
+          this.#go('peek');
+          this.#peekTouch = this.rand() < 0.35 + 0.45 * p;
+          this.#aim = { x: home.x + (this.rand() - 0.5) * 0.25 * this.view.w, y: home.y + (this.rand() - 0.4) * 0.2 * this.view.h };
+          this.#wait = t + 1.2 + 1.6 * this.rand();
+        }
+        break;
+      }
+      case 'peek': {
+        tx = this.#aim.x;
+        ty = this.#aim.y;
+        tdist = this.#peekTouch ? this.#clear(0.5) : this.#clear(1.4);
+        tpitch = this.#peekTouch ? 0.3 : 0.22;
+        fCurl = this.#peekTouch ? 0.55 : 0.8;
+        fArch = this.#peekTouch ? 0.15 : 0;
+        fReach = this.#peekTouch && inPhase > 0.6 ? 1 : 0;
+        fSpread = 0.45 + 0.4 * st.splay * (c.tips.some(Boolean) ? 1 : 0);
+        wx = wy = 2;
+        wdist = 1 / (0.45 + 0.4 * hes);
+        if (this.send) {
+          this.#beginReach();
+          break;
+        }
+        if ((Math.abs(this.dist.x - tdist) < 0.5 && t >= this.#wait) || inPhase > 9) {
+          this.#go('retreat');
+          this.#nextPeek = this.#peekDelay();
+        }
+        break;
+      }
+      case 'reach': {
+        const plan = this.#plan(this.#way());
+        this.#aim = { x: plan.x0, y: plan.y0 };
+        tx = plan.x0;
+        ty = plan.y0;
+        const off = Math.hypot(this.x.x - plan.x0, this.y.x - plan.y0);
+        tdist = this.#clear((this.#regrip ? 0.7 : 0.8) + Math.min(3, 0.15 * off));
+        tpitch = 0.08;
+        fCurl = 0.25;
+        fArch = 0.08;
+        fSpread = 0.55;
+        wx = wy = followRate;
+        wdist = 1 / (0.08 + 0.15 * hes);
+        if ((off < 2 && c.minDist < 2.2) || inPhase > 3) {
+          if (this.rand() < hes * (this.#regrip ? 0.15 : 0.8)) {
+            this.#go('hesitate');
+            this.#wait = t + (0.2 + 0.9 * this.rand()) * hes;
+          } else this.#beginTouch();
+        }
+        break;
+      }
+      case 'hesitate':
+        tx = this.#aim.x;
+        ty = this.#aim.y;
+        tdist = this.#clear(2 + 1.2 * hes);
+        tpitch = 0.24;
+        fCurl = 0.85;
+        fSpread = 0.4;
+        wx = wy = followRate;
+        wdist = 3;
+        if (t >= this.#wait) this.#beginTouch();
+        break;
+      case 'touch':
+        tx = this.#aim.x;
+        ty = this.#aim.y;
+        tdist = -0.4 * st.press;
+        tpitch = inPhase < 0.12 ? 0.14 : PITCH_PRESSED;
+        fCurl = 0.35;
+        fArch = st.arch;
+        fReach = 1;
+        fSpread = this.#landSpread();
+        wx = wy = 6;
+        wdist = inPhase < 0.12 ? 8 : 15;
+        if ((pressedOn(c) && this.dist.x < -0.6 * 0.4 * st.press + 0.02 && inPhase > 0.1) || inPhase > 3) this.#beginPush();
+        break;
+      case 'push': {
+        const s = this.#stroke;
+        s.u = Math.min(1, s.u + dt / s.duration);
+        const y = s.y0 + (s.y1 - s.y0) * this.#profile.at(s.u, s.snap);
+        this.#pushV = (y - this.y.x) / dt;
+        this.y.x = y;
+        this.y.v = this.#pushV;
+        ty = y;
+        wy = 0;
+        // the arm swings a little as it slides; the palm leans into the stroke
+        tx = s.x0 - 0.06 * (y - s.y0);
+        troll = 0.2 + 0.008 * (y - s.y0) * s.dir;
+        tdist = -0.4 * st.press;
+        tpitch = PITCH_PRESSED - 0.02 * s.dir;
+        fCurl = 0.3;
+        fArch = st.arch;
+        fReach = 1;
+        fSpread = this.#landSpread();
+        wx = 6;
+        wdist = 9;
+        pushing = true;
+        break;
+      }
+      case 'hold':
+        tx = this.x.x;
+        ty = this.y.x;
+        tdist = -0.4 * st.press * 0.85;
+        tpitch = PITCH_PRESSED;
+        fCurl = 0.3;
+        fArch = st.arch;
+        fReach = 1;
+        fSpread = this.#landSpread();
+        wx = wy = 6;
+        wdist = 4;
+        if (t >= this.#wait) {
+          if (this.pending) {
+            const d = this.pending;
+            this.pending = 0;
+            this.#begin(d);
+          } else this.#go('retreat');
+        }
+        break;
+      case 'lift':
+        tx = this.x.x;
+        ty = this.y.x;
+        tdist = this.#clear(0.8);
+        tpitch = this.send ? 0.12 : 0.26;
+        fCurl = this.send ? 0.1 : 0.3;
+        fArch = this.send ? 0 : 0.1;
+        fSpread = 0.45;
+        wx = wy = 2;
+        wdist = 1 / (0.05 + (0.04 * st.leave) / 1.6);
+        if (c.minDist > (this.send ? 0.6 : 0.3) || inPhase > 2) {
+          this.#regrip = true;
+          this.#go(this.send ? 'reach' : 'retreat');
+        }
+        break;
+    }
+
+    // fingers follow the "told" targets, each with its own delay (they land one by one)
+    this.#told.push({ t, curl: fCurl, spread: fSpread, arch: fArch, reach: fReach });
+    if (this.#told.length > HISTORY) this.#told.shift();
+    const lag = st.fingerLag;
+    const v = pushing ? this.#pushV : this.y.v;
+    const idle = this.phase === 'lurk' || this.phase === 'retreat';
+    for (let f = 0; f < 5; f++) {
+      const order = this.#landOrder[f];
+      const told = this.#heard(t - lag * 0.32 * order);
+      const rate = 1 / (0.07 + lag * (0.05 + 0.1 * order));
+      const drift = idle ? 0.35 * this.fingerWob[f].at(t) : 0;
+      // fingers trail a little against the slide
+      const drag = Math.max(-0.5, Math.min(0.5, -0.012 * lag * v * Math.cos(this.roll.x)));
+      spring(this.curl[f], (f === 0 ? 0.55 + 0.45 * told.curl : told.curl + drag) + drift, rate, dt);
+      spring(this.spread[f], told.spread + 0.15 * drift, rate * 0.8, dt);
+      spring(this.arch[f], told.arch, rate, dt);
+      spring(this.seek[f], told.reach, rate * 1.3, dt);
+    }
+
+    spring(this.x, tx, wx, dt);
+    if (!pushing) spring(this.y, ty, wy, dt);
+    spring(this.dist, tdist, wdist, dt);
+    spring(this.pitch, tpitch, 3.2, dt);
+    spring(this.roll, troll, 2.2, dt);
+    spring(this.yaw, tyaw, 2.2, dt);
+
+    this.moving = false;
+    this.#solve(t);
+
+    if (pushing) {
+      const s = this.#stroke;
+      // the glass goes only where the skin holds it
+      if (gripping(this.rig.contact)) {
+        const dy = (this.y.x - yBefore) * s.grip;
+        if (dy !== 0) {
+          this.scroll += dy;
+          this.moving = true;
+        }
+      }
+      if (s.u >= 1) this.#endPush();
+    }
+  }
+
+  #beginReach() {
+    this.#go('reach');
+    this.#notice = Infinity;
+    this.#landOrder = LAND_ORDER.map((o) => Math.max(0, o + (this.rand() - 0.5) * 0.3));
+  }
+
+  #beginTouch() {
+    this.#go('touch');
+    this.#landed = this.t;
+  }
+
+  #beginPush() {
+    const travel = this.#travelLeft() / Math.max(1, this.send.left);
+    const dir = this.#way();
+    const y0 = this.y.x;
+    this.#stroke = {
+      y0,
+      y1: y0 + dir * travel,
+      x0: this.x.x,
+      dir,
+      duration: 0.18 + travel / Math.max(5, this.settings.speed),
+      u: 0,
+      grip: this.#grip(),
+      snap: this.settings.snap,
+    };
+    this.counts.strokes++;
+    this.#go('push');
+  }
+
+  #endPush() {
+    const send = this.send;
+    send.left--;
+    this.#stroke = null;
+    this.#pushV = 0;
+    const remaining = this.intent - this.scroll;
+    const held = gripping(this.rig.contact);
+    // land exactly on the seam (float error only — the stroke was planned to end there)
+    if (send.left <= 0 && Math.abs(remaining) < 1e-3 && held) this.scroll = this.intent;
+    if (Math.abs(this.intent - this.scroll) < 1e-6) {
+      this.scroll = this.intent;
+      this.send = null;
+      this.counts.sections++;
+      this.#go('hold');
+      this.#wait = this.t + 0.25 * this.settings.leave;
+      return;
+    }
+    // it slipped or lost grip: one more short stroke from where it is, or lift and re-grip
+    if (send.left <= 0) {
+      send.left = 1;
+      if (held && Math.abs(remaining) < 0.5 * this.view.h) {
+        this.#beginPush();
+        return;
+      }
+    }
+    this.#go('lift');
+  }
+
+  #landSpread() {
+    const fresh = Math.exp(-(this.t - this.#landed) / 0.9);
+    return 0.5 + this.settings.splay * (0.55 + 0.45 * fresh);
+  }
+
+  #heard(when) {
+    const h = this.#told;
+    for (let i = h.length - 1; i >= 0; i--) if (h[i].t <= when) return h[i];
+    return h[0];
+  }
+
+  #solve(t) {
+    const st = this.settings;
+    const p = this.pose;
+    const tr = st.tremor;
+    const c = this.rig.contact;
+    const flat = Math.min(1, Math.max(0, c.palm * 4)); // a palm on the glass doesn't shake
+    const w = (i) => this.tremorWob[i].at(t);
+    p.x = this.x.x + tr * 0.045 * w(0) * (1 - flat);
+    p.y = this.y.x + tr * 0.045 * w(1) * (1 - flat);
+    p.dist = this.dist.x + tr * 0.03 * w(2);
+    p.pitch = this.pitch.x + tr * 0.004 * w(3);
+    p.roll = this.roll.x + tr * 0.005 * w(4) * (1 - flat);
+    p.yaw = this.yaw.x + tr * 0.006 * w(5);
+    p.scale = st.scale;
+    for (let f = 0; f < 5; f++) {
+      p.curl[f] = this.curl[f].x + tr * 0.01 * w(5 + f);
+      p.spread[f] = Math.max(-0.3, this.spread[f].x);
+      p.arch[f] = this.arch[f].x;
+      p.reach[f] = Math.min(1, Math.max(0, this.seek[f].x));
+    }
+    p.cup = Math.max(0, Math.min(1, this.dist.x / 3));
+    p.allow = 0.08 + 0.55 * st.press;
+    this.rig.solve(p);
+  }
+}
