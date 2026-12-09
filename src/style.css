@@ -67,7 +67,19 @@ html, body { margin: 0; height: 100%; overscroll-behavior: none; background: var
   border-bottom: 1px solid currentColor;
   padding-bottom: 0.05em;
 }
-.ink--links a::after { content: " ↗"; }
+/* a drawn arrow, not the ↗ character: iOS renders that as an emoji */
+.ink--links a::after {
+  content: "";
+  display: inline-block;
+  width: 0.62em;
+  height: 0.62em;
+  margin-left: 0.35em;
+  vertical-align: 0.02em;
+  background: currentColor;
+  -webkit-mask: var(--arrow) center / contain no-repeat;
+  mask: var(--arrow) center / contain no-repeat;
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.1'%3E%3Cpath d='M1.5 10.5 10.5 1.5M3.5 1.5h7v7'/%3E%3C/svg%3E");
+}
 .ink--links a:hover { color: var(--red); }
 .ink--links a:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
 .ink--red { background: var(--red); }
