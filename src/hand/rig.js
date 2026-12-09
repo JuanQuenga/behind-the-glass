@@ -23,6 +23,9 @@ const PARENT = JOINTS.map((_, j) => (j === 0 ? -1 : FINGERS.some((f) => f[0] ===
 const PALM_JOINTS = new Set([0, 1, 5, 10, 15, 20]);
 const SPREAD_RANGE = [0.3, 0.14, 0.02, 0.1, 0.2];
 const CUP = [0, 0, 0, 0.06, 0.13];
+// while the hand lets go, once it's 1 cm clear: how fast (per 1/120 s solve tick) a finger the
+// glass held back may curl back to its own pose (closer than that it holds its shape)
+const RELAX = 0.012;
 
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
@@ -38,6 +41,7 @@ export function restPose() {
     cup: 0,
     thumb: 0, // thumb sweep toward (+) / away from (-) the glass
     allow: 0.2,
+    release: false, // letting go of the glass: held fingers relax slowly (see RELAX)
   };
 }
 
@@ -366,9 +370,12 @@ export class HandRig {
           use = k + (span - k) * reach * Math.max(0, 1 - gap / 1.5) * 0.5;
         }
       }
-      // safety net: no joint may jump in one tick, whatever the solver says
+      // safety net: no joint may jump in one tick, whatever the solver says. Letting go of the
+      // glass, a finger the glass had held back relaxes slowly instead of chasing the glass:
+      // it leaves with the hand rather than staying stuck to the glass while the palm pulls away
       const last = this.#solved[f];
-      if (Number.isFinite(last)) use = Math.min(last + 0.06, Math.max(last - 0.06, use));
+      const toward = !pose.release ? 0.06 : contact.minDist < 1 ? 0 : RELAX;
+      if (Number.isFinite(last)) use = Math.min(last + toward, Math.max(last - 0.06, use));
       this.#solved[f] = use;
       pen(use);
       if (thumb) {

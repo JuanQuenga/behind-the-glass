@@ -280,10 +280,13 @@ export class HandMotion {
         ty = home.y + 1.6 * this.wob.y.at(t);
         // the nearest skin keeps about `lurk` cm off the glass (closer when it's more present)
         tdist = this.#clear(st.lurk * (0.95 - 0.25 * p) + (leaving ? 0 : 1.2 * this.wob.dist.at(t)));
-        tpitch = leaving && c.minDist < 0.5 ? 0.34 : 0.14 + 0.05 * this.wob.pitch.at(t);
+        // still touching: come straight off (a tilt here pins the fingertips to the glass
+        // while the palm pulls away, and they read as coming loose from the hand)
+        const touching = leaving && c.minDist < 0.5;
+        tpitch = touching ? PITCH_PRESSED + 0.03 : 0.14 + 0.05 * this.wob.pitch.at(t);
         troll = 0.2 + 0.08 * this.wob.roll.at(t);
         tyaw = 0.1 * this.wob.yaw.at(t);
-        fCurl = leaving && c.minDist < 0.5 ? 0.45 : 0.6;
+        fCurl = touching ? 0.3 : 0.6;
         fSpread = 0.3;
         wx = wy = leaving ? 1.6 : 1.2;
         wdist = leaving ? 4.2 / Math.max(0.3, st.leave) : 1.3;
@@ -450,7 +453,8 @@ export class HandMotion {
         tx = this.x.x;
         ty = this.y.x;
         tdist = this.#clear(0.8);
-        tpitch = this.send ? 0.12 : 0.26;
+        // straight off the glass first (see retreat), then the tilt for what comes next
+        tpitch = c.minDist < 0.5 ? PITCH_PRESSED + 0.03 : this.send ? 0.12 : 0.26;
         fCurl = this.send ? 0.1 : 0.3;
         fArch = this.send ? 0 : 0.1;
         fSpread = 0.45;
@@ -469,6 +473,7 @@ export class HandMotion {
     const lag = st.fingerLag;
     const v = pushing ? this.#pushV : this.y.v;
     const idle = this.phase === 'lurk' || this.phase === 'retreat';
+    const letGo = this.phase === 'lift' || this.phase === 'retreat';
     for (let f = 0; f < 5; f++) {
       const order = this.#landOrder[f];
       const told = this.#heard(t - lag * 0.32 * order);
@@ -479,7 +484,10 @@ export class HandMotion {
       spring(this.curl[f], (f === 0 ? 0.55 + 0.45 * told.curl : told.curl + drag) + drift, rate, dt);
       spring(this.spread[f], told.spread + 0.15 * drift, rate * 0.8, dt);
       spring(this.arch[f], told.arch, rate, dt);
-      spring(this.seek[f], told.reach, rate * 1.3, dt);
+      // leaving the glass, every finger lets go at once and quickly: released one by one,
+      // the last ones stay stuck to the glass while the palm pulls back
+      if (letGo) spring(this.seek[f], 0, 24 / (1 + 0.3 * order), dt);
+      else spring(this.seek[f], told.reach, rate * 1.3, dt);
     }
 
     const wv = this.#wave;
@@ -612,6 +620,7 @@ export class HandMotion {
       for (let f = 1; f < 5; f++) p.curl[f] += amt * 0.12 * Math.sin(wv.phase - 0.7 - 0.25 * f);
     }
     p.thumb = this.thumb.x;
+    p.release = this.phase === 'lift' || this.phase === 'retreat';
     p.cup = Math.max(0, Math.min(1, this.dist.x / 3));
     p.allow = 0.08 + 0.55 * st.press;
     this.rig.solve(p);
