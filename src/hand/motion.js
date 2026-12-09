@@ -261,6 +261,7 @@ export class HandMotion {
     const home = this.#home();
     const hes = st.hesitate;
     const followRate = 1 / Math.max(0.03, st.follow);
+    const approachRate = 1 / (0.08 + 0.15 * hes);
     const inPhase = t - this.#since;
 
     // targets for this tick
@@ -289,7 +290,8 @@ export class HandMotion {
         fCurl = touching ? 0.3 : 0.6;
         fSpread = 0.3;
         wx = wy = leaving ? 1.6 : 1.2;
-        wdist = leaving ? 4.2 / Math.max(0.3, st.leave) : 1.3;
+        // leaves the glass as briskly as it came to it (the same spring as the reach)
+        wdist = leaving ? approachRate : 1.3;
         if (this.send) {
           if (!Number.isFinite(this.#notice)) this.#notice = t + 0.04 + 0.3 * hes * (0.5 + this.rand());
           if (t >= this.#notice) this.#beginReach();
@@ -374,7 +376,7 @@ export class HandMotion {
         fArch = 0.08;
         fSpread = 0.55;
         wx = wy = followRate;
-        wdist = 1 / (0.08 + 0.15 * hes);
+        wdist = approachRate;
         if ((off < 2 && c.minDist < 2.2) || inPhase > 3) {
           if (this.rand() < hes * (this.#regrip ? 0.15 : 0.8)) {
             this.#go('hesitate');
