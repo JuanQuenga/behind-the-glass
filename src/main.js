@@ -42,20 +42,29 @@ root.querySelector('.loader-mark').textContent = EVENT.name.toLowerCase();
 const params = new URLSearchParams(location.search);
 
 // ---------------------------------------------------------------- theme
-// Follows the device; ?theme=dark|light or the toggle in the bar overrides it (remembered).
+// Defaults to the system setting on every visit. The toggle in the bar overrides it for this
+// tab only (sessionStorage, so a reload keeps it); toggling back to the system's theme goes
+// back to following the system. ?theme=dark|light forces one.
 // The glass fades between the two: settings.dark eases toward `themeTarget` each frame.
 const THEME_KEY = 'behind-the-glass:theme';
 const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+const systemTheme = () => (darkQuery.matches ? 'dark' : 'light');
 const store = {
-  get() { try { return localStorage.getItem(THEME_KEY); } catch { return null; } },
-  set(v) { try { localStorage.setItem(THEME_KEY, v); } catch { /* private mode: not remembered */ } },
+  get() { try { return sessionStorage.getItem(THEME_KEY); } catch { return null; } },
+  set(v) {
+    try {
+      if (v) sessionStorage.setItem(THEME_KEY, v);
+      else sessionStorage.removeItem(THEME_KEY);
+    } catch { /* storage blocked: the choice lasts until reload */ }
+  },
 };
+try { localStorage.removeItem(THEME_KEY); } catch { /* earlier builds remembered it forever */ }
 const urlTheme = ['dark', 'light'].includes(params.get('theme')) ? params.get('theme') : null;
 let chosenTheme = urlTheme ?? (['dark', 'light'].includes(store.get()) ? store.get() : null);
 const themeButton = root.querySelector('[data-theme-toggle]');
 let themeTarget = 0;
 function applyTheme() {
-  const theme = chosenTheme ?? (darkQuery.matches ? 'dark' : 'light');
+  const theme = chosenTheme ?? systemTheme();
   root.dataset.theme = theme;
   document.documentElement.dataset.theme = theme;
   themeTarget = theme === 'dark' ? 1 : 0;
@@ -63,9 +72,20 @@ function applyTheme() {
   themeButton.setAttribute('aria-label', theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
 }
 applyTheme();
-darkQuery.addEventListener('change', () => { if (!chosenTheme) applyTheme(); });
+function followSystem() {
+  if (chosenTheme === systemTheme()) {
+    chosenTheme = null; // the system came round to the same theme: follow it again
+    store.set(null);
+  }
+  applyTheme();
+}
+darkQuery.addEventListener('change', followSystem);
+// also on coming back to the tab, in case the change happened while it was in the background
+addEventListener('focus', followSystem);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) followSystem(); });
 themeButton.addEventListener('click', () => {
-  chosenTheme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  chosenTheme = next === systemTheme() ? null : next;
   store.set(chosenTheme);
   applyTheme();
 });

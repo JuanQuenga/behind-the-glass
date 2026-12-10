@@ -7,10 +7,10 @@
     <meta name="description" content="A free, one-day hackathon at Henry Ford College, spring 2027, from The Programming Club." />
     <title>Hands On — HFC Hackathon 2027</title>
     <script>
-      // pick the theme before first paint (main.js keeps it in sync afterwards)
+      // system theme unless this tab chose one; set before first paint (main.js takes over)
       try {
         const q = new URLSearchParams(location.search).get('theme');
-        const t = q === 'dark' || q === 'light' ? q : localStorage.getItem('behind-the-glass:theme');
+        const t = q === 'dark' || q === 'light' ? q : sessionStorage.getItem('behind-the-glass:theme');
         if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
       } catch {}
     </script>
