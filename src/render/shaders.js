@@ -291,13 +291,7 @@ void main() {
   gp.y = mod(g.y - 0.5 * uPane, uPeriod) + 0.5 * uPane;
   glass *= 1.0 + uGrain * ((vnoise(gp * 38.0) - 0.5) * 0.05 + (vnoise(gp * 4.0) - 0.5) * 0.02 + (fbm(gp * 0.09 + 5.0, 3) - 0.5) * 0.035);
 
-  // seams between panes: narrow dark gap, polished bright edges, a soft shade either side
-  float k = (gp.y - 0.5 * uPane) / uPane;
-  float sd = abs(k - floor(k + 0.5)) * uPane;
-  float s1 = sd / 0.06, s2 = sd / 0.6, s3 = (sd - 0.15) / 0.045;
-  glass *= 1.0 - 0.26 * exp(-s1 * s1) - 0.04 * exp(-s2 * s2);
-  glass *= 1.0 + 0.05 * exp(-s3 * s3);
-  glass += uDark * vec3(0.0042, 0.0043, 0.0046) * exp(-s3 * s3); // on dark glass the polished edge catches the light
+  // one seamless sheet: no lines between panes
 
   // the hand
   float D = 0.0, C = 0.0, R = 0.0;

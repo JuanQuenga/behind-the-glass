@@ -113,6 +113,7 @@ export class HandMotion {
   #nextPeek = 6;
   #peekTouch = false;
   #regrip = false;
+  #plant = { x: 0, roll: 0.2 }; // where the hand sat on the glass when the stroke began
   #stroke = null;
   #pushV = 0;
   #told = [];
@@ -418,9 +419,10 @@ export class HandMotion {
         this.y.v = this.#pushV;
         ty = y;
         wy = 0;
-        // the arm swings a little as it slides; the palm leans into the stroke
-        tx = s.x0 - 0.06 * (y - s.y0);
-        troll = 0.2 + 0.008 * (y - s.y0) * s.dir;
+        // the hand slides straight and keeps its angle: any swing or lean here carries on
+        // after the glass stops and then unwinds while the palm is still on it
+        tx = this.#plant.x;
+        troll = this.#plant.roll;
         tdist = -0.4 * st.press;
         tpitch = PITCH_PRESSED - 0.02 * s.dir;
         fCurl = 0.3;
@@ -435,6 +437,7 @@ export class HandMotion {
       case 'hold':
         tx = this.x.x;
         ty = this.y.x;
+        troll = this.#plant.roll;
         tdist = -0.4 * st.press * 0.85;
         tpitch = PITCH_PRESSED;
         fCurl = 0.3;
@@ -535,6 +538,7 @@ export class HandMotion {
     const travel = this.#travelLeft() / Math.max(1, this.send.left);
     const dir = this.#way();
     const y0 = this.y.x;
+    this.#plant = { x: this.x.x, roll: this.roll.x };
     this.#stroke = {
       y0,
       y1: y0 + dir * travel,
