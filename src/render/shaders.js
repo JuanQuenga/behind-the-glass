@@ -241,6 +241,7 @@ uniform float uTint;
 uniform float uStain;
 uniform float uDirt;
 uniform float uPrint;
+uniform float uDark;
 uniform sampler2D tStainA;
 uniform sampler2D tStainB;
 uniform sampler2D tStainC;
@@ -279,6 +280,9 @@ void main() {
   vec2 e = (vUv - 0.5) * uView / m * 2.0;
   float vig = 1.0 - uEdge * smoothstep(0.2, 1.35, length(e * vec2(0.85, 1.0)));
   vec3 glass = vec3(uBright) * vig * vec3(1.0, 0.995, 0.99);
+  // dark: smoked glass, a faint cool glow mid-room falling to near black at the edges
+  float glow = 1.0 - 0.55 * smoothstep(0.05, 1.3, length(e * vec2(0.85, 1.0)));
+  glass = mix(glass, vec3(0.0105, 0.0108, 0.0122) * glow * (0.6 + 0.4 * uBright), uDark);
 
   // frosting travels with the glass; wrapped every uPeriod cm (on a seam) to keep floats precise
   vec2 gp = g;
@@ -291,6 +295,7 @@ void main() {
   float s1 = sd / 0.06, s2 = sd / 0.6, s3 = (sd - 0.15) / 0.045;
   glass *= 1.0 - 0.26 * exp(-s1 * s1) - 0.04 * exp(-s2 * s2);
   glass *= 1.0 + 0.05 * exp(-s3 * s3);
+  glass += uDark * vec3(0.0042, 0.0043, 0.0046) * exp(-s3 * s3); // on dark glass the polished edge catches the light
 
   // the hand
   float D = 0.0, C = 0.0, R = 0.0;
@@ -302,6 +307,10 @@ ${gather}
   float thin = clamp(R / max(D, 1e-3), 0.0, 1.0);
   // thin skin (fingertips) lets red through: red-black there, warm black in the palm
   vec3 skin = mix(vec3(0.009), mix(vec3(0.0105, 0.0078, 0.0062), vec3(0.016, 0.0022, 0.0026), thin), uTint) * uBright;
+  // dark: the hand is lit on its side of the glass and glows through it; light passing
+  // through thin skin (fingertips) comes out red
+  vec3 lit = mix(vec3(0.15), mix(vec3(0.19, 0.125, 0.095), vec3(0.26, 0.055, 0.045), thin), uTint) * uBright;
+  skin = mix(skin, lit, uDark);
 
   vec3 col;
   if (uStain > 0.5) {

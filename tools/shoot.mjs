@@ -27,6 +27,7 @@ if (!(await page.evaluate(() => !!window.__moveByHand?.ready))) {
   process.exit(1);
 }
 await page.addStyleTag({ content: '.loader{display:none!important}' });
+await page.waitForTimeout(Number(process.env.SETTLE_MS ?? 0));
 const H = (fn, arg) => page.evaluate(fn, arg);
 const M = (fn, arg) => page.evaluate(`(${fn})(window.__moveByHand, ${JSON.stringify(arg ?? null)})`);
 const line = (name, s) =>

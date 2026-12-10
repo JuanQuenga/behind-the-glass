@@ -40,6 +40,35 @@ root.querySelector('[data-bar-season]').textContent = EVENT.season.toLowerCase()
 root.querySelector('.loader-mark').textContent = EVENT.name.toLowerCase();
 
 const params = new URLSearchParams(location.search);
+
+// ---------------------------------------------------------------- theme
+// Follows the device; ?theme=dark|light or the toggle in the bar overrides it (remembered).
+// The glass fades between the two: settings.dark eases toward `themeTarget` each frame.
+const THEME_KEY = 'behind-the-glass:theme';
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+const store = {
+  get() { try { return localStorage.getItem(THEME_KEY); } catch { return null; } },
+  set(v) { try { localStorage.setItem(THEME_KEY, v); } catch { /* private mode: not remembered */ } },
+};
+const urlTheme = ['dark', 'light'].includes(params.get('theme')) ? params.get('theme') : null;
+let chosenTheme = urlTheme ?? (['dark', 'light'].includes(store.get()) ? store.get() : null);
+const themeButton = root.querySelector('[data-theme-toggle]');
+let themeTarget = 0;
+function applyTheme() {
+  const theme = chosenTheme ?? (darkQuery.matches ? 'dark' : 'light');
+  root.dataset.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  themeTarget = theme === 'dark' ? 1 : 0;
+  themeButton.setAttribute('aria-pressed', String(theme === 'dark'));
+  themeButton.setAttribute('aria-label', theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+}
+applyTheme();
+darkQuery.addEventListener('change', () => { if (!chosenTheme) applyTheme(); });
+themeButton.addEventListener('click', () => {
+  chosenTheme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  store.set(chosenTheme);
+  applyTheme();
+});
 const debug = params.has('debug');
 const showGui = (on) => (guiBox.hidden = !on);
 showGui(params.get('gui') === '1'); // controls are for tuning: ?gui=1 (or press h)
@@ -99,6 +128,7 @@ const settings = {
   stain: params.get('mode') === 'stain',
   dirt: 1,
   print: 1.2,
+  dark: themeTarget, // 0 light glass .. 1 dark glass; eases toward themeTarget
   slip: DEFAULTS.slip,
 };
 const MOTION_KEYS = ['lurk', 'press', 'scale', 'follow', 'hesitate', 'fingerLag', 'tremor', 'leave', 'splay', 'presence', 'slip', 'arch', 'speed', 'snap', 'stroke'];
@@ -358,6 +388,8 @@ function frame(now) {
   prev = now;
   if (!ready || !motion) return;
   clock += Math.min(dt, 0.1);
+  // the glass fades to the other theme over about half a second, in step with the type
+  settings.dark = reducedMotion ? themeTarget : settings.dark + (themeTarget - settings.dark) * (1 - Math.exp(-Math.min(dt, 0.1) * 7));
   if (!paused) motion.step(Math.min(dt, 0.1));
   draw();
   if (probe) runProbe(dt);

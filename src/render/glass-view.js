@@ -122,6 +122,7 @@ export class GlassView {
       uStain: { value: 0 },
       uDirt: { value: 1 },
       uPrint: { value: 1.2 },
+      uDark: { value: 0 },
       uTime: { value: 0 },
       tStainA: { value: this.blank }, tStainB: { value: this.blank }, tStainC: { value: this.blank },
       uStainA: { value: new Vector4(1e9, 1e9, 0, 0) }, uStainB: { value: new Vector4(1e9, 1e9, 0, 0) }, uStainC: { value: new Vector4(1e9, 1e9, 0, 0) },
@@ -208,6 +209,7 @@ export class GlassView {
     c.uStain.value = settings.stain ? 1 : 0;
     c.uDirt.value = settings.dirt;
     c.uPrint.value = settings.print;
+    c.uDark.value = settings.dark ?? 0;
     c.uTime.value = time;
   }
 
