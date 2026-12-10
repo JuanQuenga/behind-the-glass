@@ -242,6 +242,8 @@ uniform float uStain;
 uniform float uDirt;
 uniform float uPrint;
 uniform float uDark;
+uniform vec3 uLitPalm;
+uniform vec3 uLitTip;
 uniform sampler2D tStainA;
 uniform sampler2D tStainB;
 uniform sampler2D tStainC;
@@ -307,9 +309,9 @@ ${gather}
   float thin = clamp(R / max(D, 1e-3), 0.0, 1.0);
   // thin skin (fingertips) lets red through: red-black there, warm black in the palm
   vec3 skin = mix(vec3(0.009), mix(vec3(0.0105, 0.0078, 0.0062), vec3(0.016, 0.0022, 0.0026), thin), uTint) * uBright;
-  // dark: the hand is lit on its side of the glass and glows through it; light passing
-  // through thin skin (fingertips) comes out red
-  vec3 lit = mix(vec3(0.15), mix(vec3(0.19, 0.125, 0.095), vec3(0.26, 0.055, 0.045), thin), uTint) * uBright;
+  // dark: the hand is lit on its side of the glass and glows through it, red all over,
+  // brightest through thin skin (fingertips)
+  vec3 lit = mix(vec3(dot(uLitPalm, vec3(0.3333))), mix(uLitPalm, uLitTip, thin), uTint) * uBright;
   skin = mix(skin, lit, uDark);
 
   vec3 col;

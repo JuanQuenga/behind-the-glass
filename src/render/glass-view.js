@@ -7,7 +7,7 @@ import {
   Bone, BufferAttribute, BufferGeometry, Color, CustomBlending, DataTexture, DoubleSide, HalfFloatType,
   LinearFilter, LinearMipmapLinearFilter, Matrix4, MaxEquation, Mesh, NoBlending, OrthographicCamera,
   PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, Skeleton, SkinnedMesh, UnsignedByteType,
-  Vector2, Vector4, WebGLRenderTarget,
+  Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
 import { JOINTS } from '../hand/rig.js';
 import {
@@ -123,6 +123,8 @@ export class GlassView {
       uDirt: { value: 1 },
       uPrint: { value: 1.2 },
       uDark: { value: 0 },
+      uLitPalm: { value: new Vector3(0.15, 0.04, 0.032) },
+      uLitTip: { value: new Vector3(0.26, 0.055, 0.045) },
       uTime: { value: 0 },
       tStainA: { value: this.blank }, tStainB: { value: this.blank }, tStainC: { value: this.blank },
       uStainA: { value: new Vector4(1e9, 1e9, 0, 0) }, uStainB: { value: new Vector4(1e9, 1e9, 0, 0) }, uStainC: { value: new Vector4(1e9, 1e9, 0, 0) },
@@ -210,6 +212,8 @@ export class GlassView {
     c.uDirt.value = settings.dirt;
     c.uPrint.value = settings.print;
     c.uDark.value = settings.dark ?? 0;
+    if (settings.litPalm) c.uLitPalm.value.fromArray(settings.litPalm);
+    if (settings.litTip) c.uLitTip.value.fromArray(settings.litTip);
     c.uTime.value = time;
   }
 
