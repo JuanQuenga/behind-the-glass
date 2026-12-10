@@ -18,6 +18,7 @@
 :root[data-theme="dark"] { --paper: #151517; --text: #d9d5cf; --black: #ebe7e1; --on-black: #141416; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overscroll-behavior: none; background: var(--paper); }
+html .app { visibility: visible; } /* index.html hides .app until this sheet has loaded */
 .app {
   touch-action: none;
   position: fixed;

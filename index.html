@@ -14,6 +14,13 @@
         if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
       } catch {}
     </script>
+    <style>
+      /* until the stylesheet arrives: a blank page in the right theme, nothing unstyled */
+      html { background: #eeeeec; }
+      @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) { background: #151517; } }
+      html[data-theme="dark"] { background: #151517; }
+      .app { visibility: hidden; }
+    </style>
     <link rel="preload" href="./hand-left.glb" as="fetch" type="model/gltf-binary" crossorigin />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23eeeeec'/%3E%3Ccircle cx='8' cy='8' r='4.5' fill='%232a2624' opacity='.55'/%3E%3C/svg%3E" />
   </head>
