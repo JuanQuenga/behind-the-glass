@@ -8,14 +8,14 @@
   --text: #2a2624;
   --black: #0b0b0b; /* the printed ink, and the black tags */
   --on-black: #fff;
-  --red: #ff4242;
+  --accent: #0054a6; /* HFC blue (hfcc.edu --primary-branding-color) */
   --fade: 0.55s ease;
 }
 /* dark: smoked glass, pale ink. Before the script has run, the device setting decides */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --paper: #151517; --text: #d9d5cf; --black: #ebe7e1; --on-black: #141416; }
+  :root:not([data-theme="light"]) { --paper: #151517; --text: #d9d5cf; --black: #ebe7e1; --on-black: #141416; --accent: #3a83d6; }
 }
-:root[data-theme="dark"] { --paper: #151517; --text: #d9d5cf; --black: #ebe7e1; --on-black: #141416; }
+:root[data-theme="dark"] { --paper: #151517; --text: #d9d5cf; --black: #ebe7e1; --on-black: #141416; --accent: #3a83d6; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overscroll-behavior: none; background: var(--paper); }
 html .app { visibility: visible; } /* index.html hides .app until this sheet has loaded */
@@ -88,9 +88,9 @@ html .app { visibility: visible; } /* index.html hides .app until this sheet has
   mask: var(--arrow) center / contain no-repeat;
   --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.1'%3E%3Cpath d='M1.5 10.5 10.5 1.5M3.5 1.5h7v7'/%3E%3C/svg%3E");
 }
-.ink--links a:hover { color: var(--red); }
-.ink--links a:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
-.ink--red { background: var(--red); }
+.ink--links a:hover { color: var(--accent); }
+.ink--links a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ink--red { background: var(--accent); }
 .ink--black { background: var(--black); color: var(--on-black); }
 @media (max-aspect-ratio: 4/5) {
   .ink--big { font-size: calc(9.5vw * min(var(--big, 1), 1.2) * var(--type)); }
@@ -130,8 +130,8 @@ html .app { visibility: visible; } /* index.html hides .app until this sheet has
   -webkit-tap-highlight-color: transparent;
 }
 .theme-toggle::before { content: ""; position: absolute; inset: -12px; } /* a finger-sized target */
-.theme-toggle:hover { color: var(--red); }
-.theme-toggle:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+.theme-toggle:hover { color: var(--accent); }
+.theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* controls */
 .gui {

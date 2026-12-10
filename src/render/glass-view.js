@@ -123,8 +123,8 @@ export class GlassView {
       uDirt: { value: 1 },
       uPrint: { value: 1.2 },
       uDark: { value: 0 },
-      uLitPalm: { value: new Vector3(0.15, 0.04, 0.032) },
-      uLitTip: { value: new Vector3(0.26, 0.055, 0.045) },
+      uLitPalm: { value: new Vector3(0.02, 0.07, 0.2) }, // dark mode: the hand glows HFC blue
+      uLitTip: { value: new Vector3(0.04, 0.13, 0.36) },
       uTime: { value: 0 },
       tStainA: { value: this.blank }, tStainB: { value: this.blank }, tStainC: { value: this.blank },
       uStainA: { value: new Vector4(1e9, 1e9, 0, 0) }, uStainB: { value: new Vector4(1e9, 1e9, 0, 0) }, uStainC: { value: new Vector4(1e9, 1e9, 0, 0) },
