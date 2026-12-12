@@ -240,6 +240,11 @@ function words(item, copy) {
 }
 
 export const PANE_COUNT = ITEMS.length;
+/** for the index menu: '01', 'When & where' (the first pane is the event itself) */
+export const SECTIONS = ITEMS.map((it, i) => {
+  const name = i === 0 ? E.name : it.label.split('—').pop().trim().toLowerCase();
+  return { number: String(i).padStart(2, '0'), name: name[0].toUpperCase() + name.slice(1) };
+});
 
 /** Fill `el` with pane `n` (any integer). */
 export function printSection(el, n, tall) {

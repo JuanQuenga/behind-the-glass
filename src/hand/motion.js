@@ -29,7 +29,8 @@ const LAND_ORDER = [0.95, 0.35, 0, 0.55, 0.8]; // middle finger first, thumb las
 const HISTORY = 240;
 const WAVE_HZ = 2.3;
 const WAVE_ANGLE = 0.24; // rad each way
-const WAVE_PIVOT = 6; // cm below the palm: the hand turns at the wrist, the forearm stays put
+const WAVE_PIVOT = 6;
+const GLIDE_EASE = 2.5; // the glass slowing to a stop after a shove: 1 - (1-u)^k // cm below the palm: the hand turns at the wrist, the forearm stays put
 
 /** critically damped spring toward `target` with rate `w` (1/s) */
 function spring(s, target, w, dt) {
@@ -102,7 +103,8 @@ export class HandMotion {
   view = { w: 60, h: 36 };
   send = null; // the move in progress: { dir, left (strokes) }
   pending = 0; // at most one queued input
-  counts = { taken: 0, queued: 0, dropped: 0, sections: 0, strokes: 0 };
+  scrollV = 0; // cm/s the glass is moving
+  counts = { taken: 0, queued: 0, dropped: 0, merged: 0, sections: 0, strokes: 0, jumps: 0, follows: 0 };
 
   #acc = 0;
   #since = 0;
@@ -120,6 +122,10 @@ export class HandMotion {
   #landOrder = LAND_ORDER.slice();
   #profile = new StrokeProfile();
   #wave = { on: 0, amt: S(0), phase: 0, until: 0 };
+  #lastScroll = 0;
+  #goto = null; // a queued jump to a pane (menu)
+  #glide = null; // the glass sliding on its own after a shove: { from, R, T, u }
+  #follow = null; // the hand riding the glass with the scroll input (fast scrolling)
 
   /** `greet`: start deep in the fog, come up to the glass and wave, then settle back. */
   constructor(rig, settings = {}, seed = 1, { greet = false } = {}) {
@@ -168,6 +174,17 @@ export class HandMotion {
       const k = h / old;
       this.scroll *= k;
       this.intent *= k;
+      this.#lastScroll *= k;
+      if (this.#glide) {
+        this.#glide.from *= k;
+        this.#glide.R *= k;
+      }
+      const f = this.#follow;
+      if (f) {
+        f.target *= k;
+        f.gs.x *= k;
+        f.anchorScroll *= k;
+      }
     }
   }
 
@@ -175,17 +192,41 @@ export class HandMotion {
     return Math.round(this.scroll / this.view.h);
   }
   get busy() {
-    return this.send !== null;
+    return this.send !== null || this.#glide !== null || this.#follow !== null || this.#goto !== null;
+  }
+  get following() {
+    return this.#follow !== null;
+  }
+  /** the pane the glass is at, or on its way to */
+  get destination() {
+    return Math.round((this.busy ? this.intent : this.scroll) / this.view.h);
   }
   get contact() {
     return this.rig.contact;
   }
 
-  /** One input: +1 next pane, -1 previous. Returns 'taken' | 'queued' | 'dropped'. */
+  /** One input: +1 next pane, -1 previous. Returns 'taken' | 'merged' | 'queued' | 'dropped'. */
   request(dir) {
     if (!dir || !Number.isFinite(dir)) return 'dropped';
     dir = Math.sign(dir);
-    if (this.send) {
+    if (this.#follow) {
+      this.counts.dropped++;
+      return 'dropped';
+    }
+    const s = this.send;
+    // (turning round once the fingers are landing would start the stroke from the wrong side)
+    if (s && !s.moved && !s.flick && !this.#goto && (dir === s.dir || this.phase !== 'touch')) {
+      // the hand hasn't got the glass moving yet: a second click of the wheel in the same
+      // direction is the same request (people click again when nothing seems to happen),
+      // and one the other way just turns it round
+      this.counts.merged++;
+      if (dir !== s.dir) {
+        this.intent = (Math.round(this.scroll / this.view.h) + dir) * this.view.h;
+        s.dir = dir;
+      }
+      return 'merged';
+    }
+    if (this.busy) {
       if (this.pending === 0) {
         this.pending = dir;
         this.counts.queued++;
@@ -197,6 +238,39 @@ export class HandMotion {
     this.#begin(dir);
     this.counts.taken++;
     return 'taken';
+  }
+
+  /** Go to pane `n` however far it is: one shove, then the glass glides the rest of the way. */
+  goTo(n) {
+    n = Math.round(n);
+    if (!Number.isFinite(n)) return 'dropped';
+    if (this.busy) {
+      if (this.#follow) return 'dropped';
+      this.#goto = n;
+      this.pending = 0;
+      return 'queued';
+    }
+    return this.#beginGoto(n);
+  }
+
+  /** Fast scrolling: the glass follows the input directly (`cm`, + = further down) and the
+   *  hand rides on it. `auto`: let go by itself once the input goes quiet (wheels have no end). */
+  drag(cm, auto = true) {
+    if (!Number.isFinite(cm)) return;
+    if (!this.#follow) this.#beginFollow();
+    const f = this.#follow;
+    f.target += cm;
+    f.quiet = this.t;
+    f.auto = auto;
+    if (f.settle) {
+      f.settle = false;
+      this.intent = this.scroll;
+    }
+    if (cm) f.dir = Math.sign(cm);
+  }
+  /** the input ended (finger lifted): land on a seam. `v` in cm/s of the input, if known */
+  release(v = 0) {
+    if (this.#follow && !this.#follow.settle) this.#settleFollow(v);
   }
 
   step(dt) {
@@ -223,7 +297,7 @@ export class HandMotion {
   /** where the next stroke starts and ends (hand y, cm) */
   #plan(dir) {
     const left = this.send ? this.send.left : 1;
-    const travel = this.#travelLeft() / Math.max(1, left);
+    const travel = this.send?.flick ? this.#flickTravel() : this.#travelLeft() / Math.max(1, left);
     const y0 = -1.5 * this.settings.scale - (dir * travel) / 2;
     return { x0: this.#home().x + (dir > 0 ? 0.02 : -0.02) * this.view.w, y0, y1: y0 + dir * travel, travel };
   }
@@ -234,9 +308,47 @@ export class HandMotion {
     this.intent = (at + dir) * h;
     const longest = Math.max(0.2, this.settings.stroke) * h;
     this.send = { dir, left: Math.max(1, Math.ceil(this.#travelLeft() / longest - 1e-9)) };
+    this.#setOff();
+  }
+
+  #beginGoto(n) {
+    const k = n - this.section;
+    if (!k) return 'dropped';
+    this.counts.jumps++;
+    if (Math.abs(k) === 1) {
+      this.#begin(k);
+      return 'taken';
+    }
+    this.intent = n * this.view.h;
+    this.send = { dir: Math.sign(k), left: 1, flick: true };
+    this.#setOff();
+    return 'taken';
+  }
+  /** how far the hand carries the glass before letting it glide: half a pane at most */
+  #flickTravel() {
+    return Math.min(0.5 * this.view.h, Math.abs(this.intent - this.scroll) / this.#grip());
+  }
+  /** after a move: the queued jump, else the queued step, else back into the fog */
+  #next() {
+    if (this.#goto !== null) {
+      const n = this.#goto;
+      this.#goto = null;
+      this.pending = 0;
+      if (this.#beginGoto(n) === 'taken') return true;
+    }
+    if (this.pending) {
+      const d = this.pending;
+      this.pending = 0;
+      this.#begin(d);
+      return true;
+    }
+    return false;
+  }
+
+  #setOff() {
     this.#regrip = this.phase === 'push' || this.phase === 'hold' || this.phase === 'lift';
     if (this.phase === 'hold' || this.phase === 'push') this.#go('lift');
-    else if (this.phase !== 'lift') this.#notice = this.t + 0.04 + 0.3 * this.settings.hesitate * (0.5 + this.rand());
+    else if (this.phase !== 'lift') this.#notice = this.t + 0.03 + 0.15 * this.settings.hesitate * (0.5 + this.rand());
   }
 
   #peekDelay() {
@@ -294,7 +406,7 @@ export class HandMotion {
         // leaves the glass a little more unhurried than it came to it
         wdist = leaving ? 0.6 * approachRate : 1.3;
         if (this.send) {
-          if (!Number.isFinite(this.#notice)) this.#notice = t + 0.04 + 0.3 * hes * (0.5 + this.rand());
+          if (!Number.isFinite(this.#notice)) this.#notice = t + 0.03 + 0.15 * hes * (0.5 + this.rand());
           if (t >= this.#notice) this.#beginReach();
         } else if (leaving) {
           if (this.dist.x > tdist - 1) {
@@ -376,10 +488,11 @@ export class HandMotion {
         fCurl = 0.25;
         fArch = 0.08;
         fSpread = 0.55;
-        wx = wy = followRate;
-        wdist = approachRate;
-        if ((off < 2 && c.minDist < 2.2) || inPhase > 3) {
-          if (this.rand() < hes * (this.#regrip ? 0.15 : 0.8)) {
+        // asked to move: it comes briskly (the retreat keeps its own, gentler pace)
+        wx = wy = 1.5 * followRate;
+        wdist = 1.6 * approachRate;
+        if ((off < 3 && c.minDist < 2.2) || inPhase > 3) {
+          if (this.rand() < hes * (this.#regrip ? 0.15 : 0.3)) {
             this.#go('hesitate');
             this.#wait = t + (0.2 + 0.9 * this.rand()) * hes;
           } else this.#beginTouch();
@@ -407,13 +520,17 @@ export class HandMotion {
         fReach = 1;
         fSpread = this.#landSpread();
         wx = wy = 6;
-        wdist = inPhase < 0.12 ? 8 : 15;
-        if ((pressedOn(c) && this.dist.x < -0.6 * 0.4 * st.press + 0.02 && inPhase > 0.1) || inPhase > 3) this.#beginPush();
+        wdist = inPhase < 0.08 ? 14 : 22;
+        // pushes once the fingertips have a hold and the palm is nearly down (it settles as the
+        // stroke eases in): waiting for the full press read as lag between input and motion
+        if ((c.tips.filter(Boolean).length >= 3 && c.minDist <= 0 && this.dist.x < 0.8 && inPhase > 0.08) || inPhase > 3) this.#beginPush();
         break;
       case 'push': {
         const s = this.#stroke;
-        s.u = Math.min(1, s.u + dt / s.duration);
-        const y = s.y0 + (s.y1 - s.y0) * this.#profile.at(s.u, s.snap);
+        const raw = s.u + dt / s.duration;
+        s.over = Math.max(0, raw - 1) * s.duration; // the part of this tick after the stroke ends
+        s.u = Math.min(1, raw);
+        const y = s.y0 + (s.y1 - s.y0) * (s.flick ? s.u * s.u : this.#profile.at(s.u, s.snap));
         this.#pushV = (y - this.y.x) / dt;
         this.y.x = y;
         this.y.v = this.#pushV;
@@ -446,14 +563,62 @@ export class HandMotion {
         fSpread = this.#landSpread();
         wx = wy = 6;
         wdist = 4;
-        if (t >= this.#wait) {
-          if (this.pending) {
-            const d = this.pending;
-            this.pending = 0;
-            this.#begin(d);
-          } else this.#go('retreat');
-        }
+        if (t >= this.#wait && !this.#next()) this.#go('retreat');
         break;
+      case 'follow': {
+        const f = this.#follow;
+        const h = this.view.h;
+        const cy = -1.5 * st.scale;
+        // the glass follows the input once the hand has hold of it
+        if (f.sub !== 'arrive' || inPhase > 0.3) {
+          spring(f.gs, f.target, 22, dt);
+          this.scroll = f.gs.x;
+          this.moving = Math.abs(f.gs.v) > 1e-3;
+        }
+        tx = f.x;
+        troll = this.#plant.roll;
+        tpitch = PITCH_PRESSED;
+        tdist = -0.4 * st.press;
+        fCurl = 0.3;
+        fArch = st.arch;
+        fReach = 1;
+        fSpread = this.#landSpread();
+        wx = 8;
+        wdist = 20;
+        if (f.sub === 'arrive') {
+          // straight onto the glass, fast: it should feel like the hand was waiting for this
+          ty = f.y0;
+          wy = 12;
+          tpitch = inPhase < 0.08 ? 0.12 : PITCH_PRESSED;
+          if ((pressedOn(c) && inPhase > 0.06) || inPhase > 0.3) this.#anchorFollow();
+        } else if (f.sub === 'on') {
+          // the palm rides on the glass
+          const y = f.anchorY + (this.scroll - f.anchorScroll);
+          this.y.x = y;
+          this.y.v = f.gs.v;
+          ty = y;
+          wy = 0;
+          pushing = true;
+          if (Math.abs(y - cy) > 0.3 * h && !f.settle) {
+            // run out of reach: hop back and take a fresh hold (the glass keeps sliding meanwhile)
+            f.sub = 'hop';
+            f.hopTo = cy - Math.sign(y - cy) * 0.2 * h;
+            f.hopAt = t;
+          }
+        } else {
+          const lifted = c.minDist > 0.25;
+          const far = Math.abs(this.y.x - f.hopTo) > 1.2;
+          tdist = far ? this.#clear(0.7) : -0.4 * st.press;
+          ty = lifted || t - f.hopAt > 0.15 ? f.hopTo : this.y.x;
+          wy = 16;
+          wdist = 26;
+          fReach = far ? 0 : 1;
+          if ((!far && pressedOn(c)) || t - f.hopAt > 0.6) this.#anchorFollow();
+        }
+        if (f.auto && !f.settle && t - f.quiet > 0.2) this.#settleFollow(0);
+        if (f.settle && Math.abs(this.scroll - f.target) < 0.02 && Math.abs(f.gs.v) < 3) this.#endFollow();
+        break;
+      }
       case 'lift':
         tx = this.x.x;
         ty = this.y.x;
@@ -476,7 +641,7 @@ export class HandMotion {
     this.#told.push({ t, curl: fCurl, spread: fSpread, arch: fArch, reach: fReach });
     if (this.#told.length > HISTORY) this.#told.shift();
     const lag = st.fingerLag;
-    const v = pushing ? this.#pushV : this.y.v;
+    const v = pushing && this.#stroke ? this.#pushV : this.y.v;
     const idle = this.phase === 'lurk' || this.phase === 'retreat';
     const letGo = this.phase === 'lift' || this.phase === 'retreat';
     for (let f = 0; f < 5; f++) {
@@ -509,7 +674,7 @@ export class HandMotion {
     this.moving = false;
     this.#solve(t);
 
-    if (pushing) {
+    if (pushing && this.#stroke) {
       const s = this.#stroke;
       // the glass goes only where the skin holds it
       if (gripping(this.rig.contact)) {
@@ -517,10 +682,27 @@ export class HandMotion {
         if (dy !== 0) {
           this.scroll += dy;
           this.moving = true;
+          this.send.moved = true;
         }
       }
       if (s.u >= 1) this.#endPush();
     }
+
+    const g = this.#glide;
+    if (g && g.fresh) g.fresh = false; // let go this tick: the stroke already moved the glass
+    else if (g) {
+      g.u = Math.min(1, g.u + dt / g.T);
+      this.scroll = g.from + g.R * (1 - (1 - g.u) ** GLIDE_EASE);
+      this.moving = true;
+      if (g.u >= 1) {
+        this.scroll = this.intent;
+        this.#glide = null;
+        this.counts.sections++;
+        this.#next();
+      }
+    }
+    this.scrollV = (this.scroll - this.#lastScroll) / dt;
+    this.#lastScroll = this.scroll;
   }
 
   #beginReach() {
@@ -535,10 +717,22 @@ export class HandMotion {
   }
 
   #beginPush() {
-    const travel = this.#travelLeft() / Math.max(1, this.send.left);
     const dir = this.#way();
     const y0 = this.y.x;
     this.#plant = { x: this.x.x, roll: this.roll.x };
+    if (this.send.flick) {
+      // a shove: speeds up the whole stroke and lets go at full speed, so the glass glides on
+      // and slows to a stop exactly on the pane (its speed at release matches the glide's)
+      const travel = this.#flickTravel();
+      const rest = Math.abs(this.intent - this.scroll) - travel * this.#grip();
+      const T = Math.min(1.5, Math.max(0.55, 0.45 + (0.16 * rest) / this.view.h));
+      const vEnd = (GLIDE_EASE * Math.max(0, rest)) / T / this.#grip();
+      this.#stroke = { y0, y1: y0 + dir * travel, x0: this.x.x, dir, duration: Math.max(0.09, (2 * travel) / Math.max(1, vEnd)), u: 0, grip: this.#grip(), flick: true, T };
+      this.counts.strokes++;
+      this.#go('push');
+      return;
+    }
+    const travel = this.#travelLeft() / Math.max(1, this.send.left);
     this.#stroke = {
       y0,
       y1: y0 + dir * travel,
@@ -555,6 +749,22 @@ export class HandMotion {
 
   #endPush() {
     const send = this.send;
+    if (send.flick) {
+      // let go mid-slide: the glass glides on to the pane by itself
+      const s = this.#stroke;
+      const R = this.intent - this.scroll;
+      if (Math.abs(R) > 1e-6) {
+        // the glide takes over mid-tick, so the glass doesn't stall for a frame at the hand-off
+        const g = (this.#glide = { from: this.scroll, R, T: s.T, u: Math.min(1, s.over / s.T), fresh: true });
+        this.scroll = g.from + R * (1 - (1 - g.u) ** GLIDE_EASE);
+      } else this.scroll = this.intent;
+      this.#stroke = null;
+      this.#pushV = 0;
+      this.y.v *= 0.25; // a short follow-through, not a throw
+      this.send = null;
+      this.#go('lift');
+      return;
+    }
     send.left--;
     this.#stroke = null;
     this.#pushV = 0;
@@ -579,6 +789,71 @@ export class HandMotion {
       }
     }
     this.#go('lift');
+  }
+
+  #beginFollow() {
+    const h = this.view.h;
+    const onGlass = this.phase === 'push' || this.phase === 'hold' || (this.phase === 'touch' && pressedOn(this.rig.contact));
+    // a step that hasn't moved the glass yet doesn't count: the input itself says how far
+    const target = this.send?.moved ? this.intent : this.scroll;
+    this.send = null;
+    this.pending = 0;
+    this.#goto = null;
+    this.#glide = null;
+    this.#stroke = null;
+    this.#pushV = 0;
+    this.#wave.on = 0;
+    this.counts.follows++;
+    const dir = Math.sign(target - this.scroll) || 1;
+    this.#follow = {
+      target,
+      gs: { x: this.scroll, v: this.scrollV },
+      sub: 'arrive',
+      x: this.#home().x + 0.02 * this.view.w,
+      y0: -1.5 * this.settings.scale - dir * 0.15 * h,
+      anchorY: 0,
+      anchorScroll: 0,
+      hopTo: 0,
+      hopAt: 0,
+      quiet: this.t,
+      auto: true,
+      settle: false,
+      dir,
+    };
+    this.#go('follow');
+    this.#landed = this.t;
+    if (onGlass) this.#anchorFollow();
+  }
+  #anchorFollow() {
+    const f = this.#follow;
+    f.sub = 'on';
+    f.anchorY = this.y.x;
+    f.anchorScroll = this.scroll;
+    this.#plant = { x: this.x.x, roll: this.roll.x };
+  }
+  #settleFollow(v) {
+    const f = this.#follow;
+    const h = this.view.h;
+    const pos = f.target / h;
+    // the seam it was heading for, unless it barely crossed one
+    const d = Math.abs(v) > 15 ? Math.sign(v) : f.dir;
+    // a wheel always gets somewhere (a few notches are a small fraction of a pane); a finger
+    // that barely crossed a seam goes back
+    const back = f.auto ? 0.02 : 0.2;
+    const n = d > 0 ? Math.ceil(pos - back) : Math.floor(pos + back);
+    f.target = n * h;
+    f.settle = true;
+    this.intent = f.target;
+  }
+  #endFollow() {
+    const f = this.#follow;
+    this.scroll = this.intent = f.target;
+    this.#follow = null;
+    this.counts.sections++;
+    if (f.sub === 'on') {
+      this.#go('hold');
+      this.#wait = this.t + 0.25 * this.settings.leave;
+    } else this.#go('lift');
   }
 
   #landSpread() {
@@ -626,7 +901,7 @@ export class HandMotion {
       for (let f = 1; f < 5; f++) p.curl[f] += amt * 0.12 * Math.sin(wv.phase - 0.7 - 0.25 * f);
     }
     p.thumb = this.thumb.x;
-    p.release = this.phase === 'lift' || this.phase === 'retreat';
+    p.release = this.phase === 'lift' || this.phase === 'retreat' || (this.phase === 'follow' && this.#follow.sub === 'hop');
     p.cup = Math.max(0, Math.min(1, this.dist.x / 3));
     p.allow = 0.08 + 0.55 * st.press;
     this.rig.solve(p);

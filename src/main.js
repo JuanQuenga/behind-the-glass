@@ -5,7 +5,7 @@ import { readGlb, smoothHand } from './hand/geometry.js';
 import { HandRig } from './hand/rig.js';
 import { DEFAULTS, HandMotion } from './hand/motion.js';
 import { GlassView } from './render/glass-view.js';
-import { printSection } from './sections.js';
+import { PANE_COUNT, SECTIONS, printSection } from './sections.js';
 import { EVENT } from './event.js';
 import { KEY_STEPS, SWIPE_PX, WheelGestures } from './input.js';
 
@@ -195,6 +195,12 @@ addEventListener('resize', () => {
 });
 
 // ---------------------------------------------------------------- input
+// ?menu: an index in the bar that sends the glass straight to any pane.
+// ?fast: scrolling again while the hand is still at work (or one big fling) puts the hand
+// on the glass at once, and the glass then follows the wheel / finger directly.
+const menuOn = params.has('menu');
+const fastOn = params.has('fast');
+const mod = (a, n) => ((a % n) + n) % n;
 const asked = [];
 function ask(dir) {
   if (!motion || !ready || !dir) return;
@@ -203,38 +209,149 @@ function ask(dir) {
   if (asked.length > 2000) asked.splice(0, 1000);
 }
 
+/** is the user going faster than the hand? (another input while it's still at the glass) */
+const ON_GLASS = new Set(['touch', 'push', 'hold', 'lift']);
+const hurried = () => motion.busy || ON_GLASS.has(motion.phase);
+const toCm = (px) => px / pxPerCm();
+let gestureSum = 0;
+
 addEventListener(
   'wheel',
   (e) => {
-    if (e.target?.closest?.('[data-gui]')) return;
+    if (e.target?.closest?.('[data-gui], [data-index]')) return;
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
-    ask(wheel.feed(e.timeStamp, e.deltaY * unit));
+    const dy = e.deltaY * unit;
+    if (fastOn && motion?.following) {
+      motion.drag(toCm(dy));
+      return;
+    }
+    const step = wheel.feed(e.timeStamp, dy);
+    if (fastOn && ready && motion) {
+      if (step) {
+        gestureSum = 0;
+        if (hurried()) {
+          motion.drag(toCm(dy));
+          return;
+        }
+      }
+      // one long fling: the first part asked for a pane, the rest rides along
+      gestureSum += dy;
+      if (Math.abs(gestureSum) > 0.6 * innerHeight && motion.busy) {
+        motion.drag(toCm(dy));
+        return;
+      }
+    }
+    ask(step);
   },
   { passive: false },
 );
 
 const touches = new Map();
 root.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'mouse' || e.target.closest?.('[data-gui]')) return;
-  touches.set(e.pointerId, { y: e.clientY, done: false });
+  if (e.pointerType === 'mouse' || e.target.closest?.('[data-gui], [data-index], button, a')) return;
+  touches.set(e.pointerId, { y: e.clientY, done: false, follow: false, last: e.clientY, at: e.timeStamp, v: 0 });
 });
 root.addEventListener('pointermove', (e) => {
   const t = touches.get(e.pointerId);
-  if (!t || t.done) return;
+  if (!t) return;
   const dy = t.y - e.clientY;
-  if (Math.abs(dy) >= SWIPE_PX) {
+  if (t.follow) {
+    const d = t.last - e.clientY;
+    const dt = Math.max(1, e.timeStamp - t.at) / 1000;
+    t.v += (toCm(d) / dt - t.v) * Math.min(1, dt * 20); // cm/s, smoothed
+    t.last = e.clientY;
+    t.at = e.timeStamp;
+    motion.drag(toCm(d), false);
+    return;
+  }
+  if (!t.done && Math.abs(dy) >= SWIPE_PX) {
     t.done = true; // one swipe, one step
-    ask(Math.sign(dy));
+    if (fastOn && motion && ready && hurried()) {
+      t.follow = true;
+      t.last = e.clientY;
+      t.at = e.timeStamp;
+      motion.drag(toCm(dy), false);
+    } else ask(Math.sign(dy));
+  } else if (fastOn && t.done && motion?.busy && Math.abs(dy) > 0.4 * innerHeight) {
+    // the finger kept going well past one swipe: the hand takes the glass from here
+    t.follow = true;
+    t.last = e.clientY;
+    t.at = e.timeStamp;
+    motion.drag(0, false);
   }
 });
-const endTouch = (e) => touches.delete(e.pointerId);
+const endTouch = (e) => {
+  const t = touches.get(e.pointerId);
+  if (t?.follow) motion?.release(e.timeStamp - t.at < 80 ? t.v : 0);
+  touches.delete(e.pointerId);
+};
 root.addEventListener('pointerup', endTouch);
 root.addEventListener('pointercancel', endTouch);
+
+// ---------------------------------------------------------------- index menu (?menu)
+const indexEl = root.querySelector('[data-index]');
+const indexButton = root.querySelector('[data-index-toggle]');
+const indexItems = SECTIONS.map((s, i) => {
+  const li = document.createElement('li');
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.dataset.pane = String(i);
+  b.innerHTML = `<span class="index-n"></span><span class="index-name"></span>`;
+  b.firstChild.textContent = s.number;
+  b.lastChild.textContent = s.name;
+  li.append(b);
+  indexEl.firstChild.append(li);
+  return b;
+});
+function openIndex(on) {
+  indexEl.hidden = !on;
+  indexButton.setAttribute('aria-expanded', String(on));
+  root.dataset.indexOpen = String(on);
+  if (on) (indexItems.find((b) => b.hasAttribute('aria-current')) ?? indexItems[0]).focus({ preventScroll: true });
+}
+let shownPane = NaN;
+function markIndex() {
+  if (!menuOn || !motion) return;
+  const at = mod(motion.destination, PANE_COUNT);
+  if (at === shownPane) return;
+  shownPane = at;
+  indexItems.forEach((b, i) => (i === at ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')));
+}
+if (menuOn) {
+  indexButton.hidden = false;
+  root.dataset.menu = 'on';
+  indexButton.addEventListener('click', () => openIndex(indexEl.hidden));
+  indexEl.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-pane]');
+    if (!b || !motion || !ready) return;
+    // the nearest copy of that pane in list order: up the list slides back, down slides on
+    const from = motion.destination;
+    const to = from - mod(from, PANE_COUNT) + Number(b.dataset.pane);
+    openIndex(false);
+    indexButton.focus({ preventScroll: true });
+    if (to !== from) motion.goTo(to);
+  });
+  indexEl.addEventListener('keydown', (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const i = indexItems.indexOf(document.activeElement);
+    indexItems[mod(i + step, indexItems.length)].focus({ preventScroll: true });
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!indexEl.hidden && !e.target.closest('[data-index], [data-index-toggle]')) openIndex(false);
+  });
+}
 
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
   const t = e.target;
+  if (e.key === 'Escape' && menuOn && !indexEl.hidden) {
+    openIndex(false);
+    indexButton.focus({ preventScroll: true });
+    return;
+  }
   if (t && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable)) return;
   if (e.key === 'h' || e.key === 'H') {
     showGui(guiBox.hidden);
@@ -394,6 +511,7 @@ function frame(now) {
   draw();
   if (probe) runProbe(dt);
   announce();
+  markIndex();
   stats.frames++;
   // shed resolution when frames run long
   slow = dt > 0.024 ? slow + 1 : Math.max(0, slow - 0.5);
@@ -464,6 +582,9 @@ window.__moveByHand = {
   },
   seed,
   request: (d) => ask(d),
+  goTo: (n) => motion?.goTo(n),
+  drag: (cm, auto) => motion?.drag(cm, auto),
+  release: (v) => motion?.release(v),
   pause: (on = true) => (paused = on),
   advance(seconds, fps = 60) {
     if (!motion) return;
